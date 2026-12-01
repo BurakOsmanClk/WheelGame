@@ -5,7 +5,7 @@ Kurulum gerektirmeyen tek scriptlik çark projesi. Play'e basınca çark, liste,
 ## GitHub'dan Unity'ye çekme
 1. Repoyu klonlayın: `git clone <repo-adresi>` (veya GitHub Desktop > Clone).
 2. Unity Hub > **Add** > **Add project from disk** > klonlanan klasörü seçin.
-3. Hub sürüm sorarsa yüklü Unity sürümünüzü seçin (2021.3+ / Unity 6, sürüm yükseltmesini onaylayın).
+3. Proje Unity **6000.6.0f1** içindir; Hub bu sürümle açar.
 4. Proje açılınca herhangi bir sahnede **Play**'e basın. Game görünümünü **16:9** yapın.
 
 ### Alternatif: Var olan bir projeye ekleme
