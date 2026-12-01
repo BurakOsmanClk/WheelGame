@@ -1,34 +1,33 @@
-# Şans Çarkı – Unity
+# Şans Çarkı – Unity (6000.6.0f1)
 
-Kurulum gerektirmeyen tek scriptlik çark projesi. Play'e basınca çark, liste, butonlar ve sonuç ekranının hepsi kod tarafından oluşturulur.
+Tartışma ve zihin fırtınası için oyun tarzında bir çark. Play'e basınca bütün arayüz kod ile kurulur, sahneye hiçbir şey eklemek gerekmez.
 
 ## GitHub'dan Unity'ye çekme
-1. Repoyu klonlayın: `git clone <repo-adresi>` (veya GitHub Desktop > Clone).
+1. Repoyu klonlayın: `git clone https://github.com/BurakOsmanClk/WheelGame.git` (veya GitHub Desktop > Clone).
 2. Unity Hub > **Add** > **Add project from disk** > klonlanan klasörü seçin.
-3. Proje Unity **6000.6.0f1** içindir; Hub bu sürümle açar.
-4. Proje açılınca herhangi bir sahnede **Play**'e basın. Game görünümünü **16:9** yapın.
+3. Proje açılınca herhangi bir sahnede **Play**'e basın. Game görünümünü **16:9** (1920x1080) yapın.
 
-### Alternatif: Var olan bir projeye ekleme
-`Assets/CarkOyunu` klasörünü kendi projenizin `Assets` klasörüne kopyalayıp Play'e basın.
+## Ekranlar
+- **Başlangıç ekranı:** Çark kartları arasından seçim yapılır. Her kartta mini çark, kalan konu sayısı ve ilerleme çubuğu görünür.
+  - **Tüm Konular** (53 konu) ve belgedeki 8 kategori için ayrı çarklar hazır gelir.
+  - **Yeni Çark Oluştur** ile kendi çarkınızı açabilirsiniz (X ile silinir).
+- **Oyun ekranı:** Işıklı altın çerçeveli çark, sağda seçenek listesi.
+  - **ÇEVİR** butonu, çarkın ortası ya da **Boşluk** tuşu ile çevrilir.
+  - Çark durunca seçilen dilim parlar, ardından konu konfetiyle büyük bir kartta gösterilir.
+  - **Tartışıldı • Çarktan Çıkar:** konu çarktan kaldırılır. **Çarkta Kalsın:** kaldırılmaz.
+  - Çarkta konu kalmayınca "Tebrikler" ekranı çıkar.
+  - **Geri Getir**, **Konuları Yükle**, **Hepsini Sil** butonları; **Esc** ile menüye dönülür.
+- Tüm çarklar ve ilerleme otomatik kaydedilir (PlayerPrefs).
 
-> Sahneye bir şey eklemeniz gerekmez. İsterseniz boş bir GameObject'e `WheelGame` bileşenini ekleyip varsayılan seçenekleri ve dönüş süresini Inspector'dan değiştirebilirsiniz.
+## Dosyalar
+| Dosya | İçerik |
+|---|---|
+| `WheelGame.cs` | Ana oyun: ekranlar, çevirme, sonuç kartı, diyaloglar |
+| `WheelLibrary.cs` | Çarklar ve kaydet/yükle |
+| `DefaultTopics.cs` | 53 tartışma konusu (buradan düzenlenebilir) |
+| `WheelRenderer.cs` | Çark ve çerçeve çizimi |
+| `UIKit.cs` | Arayüz yardımcıları ve prosedürel görseller |
+| `UIEffects.cs` | Hover efekti, konfeti, arka plan parçacıkları |
+| `WheelItem.cs` | Seçenek veri sınıfı |
 
-## İçerik
-Çark, *Tartışma ve Zihin Fırtınası* belgesindeki **53 tartışma konusuyla** (8 kategori) açılır. Konular `Assets/CarkOyunu/Scripts/DefaultTopics.cs` dosyasındadır, buradan düzenlenebilir.
-- Çarkta 12'den fazla seçenek varsa dilimlerde **numara** gösterilir, numaralar sağdaki listeyle eşleşir (Inspector'da `showTextOnWheelUpTo` ile değiştirilebilir).
-- Sonuç kartında kategori, başlık (tarihsel olaylarda) ve sorunun tamamı yazar.
-
-## Kullanım
-- **Ekleme:** Sağdaki kutuya soruyu ya da seçeneği yazıp **+ Ekle**'ye basın veya Enter'a basın.
-- **Silme:** Listedeki satırın yanındaki **X** butonu.
-- **Çevirme:** **ÇEVİR** butonu, çarkın ortasına tıklamak ya da **Boşluk** tuşu.
-- Çark durunca seçilen dilim yanıp söner ve parlar, diğer dilimler kararır. Ardından sonuç büyük bir kartta gösterilir.
-- **Devam (çarktan kaldır):** Seçenek çarktan çıkar ve kalanlarla devam edersiniz.
-- **Çarkta Kalsın:** Seçenek çıkarılmadan devam edilir.
-- **Çıkanları Geri Getir:** Çarktan çıkmış seçenekleri geri ekler.
-- **Konuları Yükle:** Çarkı 53 tartışma konusuyla baştan doldurur.
-- **Hepsini Sil:** Tüm seçenekleri temizler.
-- Seçenekler otomatik kaydedilir (PlayerPrefs), oyunu kapatıp açınca da durur.
-
-## Build
-File > Build Settings > sahneyi ekleyin > Build. Windows, Mac ve WebGL'de çalışır.
+Inspector ayarları için boş bir GameObject'e `WheelGame` ekleyebilirsiniz (dönüş süresi, tur sayısı, ses, çarkta metin/numara sınırı).

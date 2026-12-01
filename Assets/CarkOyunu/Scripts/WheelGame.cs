@@ -1,21 +1,23 @@
 // =============================================================
-//  ŞANS ÇARKI - Unity (tek dosya, sahne kurulumu gerektirmez)
-//  Play'e basıldığında tüm UI kod ile otomatik oluşturulur.
-//  - Seçenek/soru ekleme, silme
-//  - Çark rastgele döner, gelen seçenek parlar ve büyük gösterilir
-//  - "Devam" ile seçenek çarktan kaldırılır, oyun böyle devam eder
-//  - Seçenekler PlayerPrefs ile kaydedilir
+//  ŞANS ÇARKI - Unity
+//  Play'e basıldığında tüm arayüz kod ile otomatik oluşturulur,
+//  sahneye hiçbir şey eklemek gerekmez.
+//
+//  Akış: Başlangıç ekranı -> çark seçimi -> çevir -> çıkan konu
+//  öne çıkar -> "Tartışıldı" ile çarktan kaldırılır -> devam.
 // =============================================================
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Events;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
+using Object = UnityEngine.Object;
+using Random = UnityEngine.Random;
 
 public class WheelGame : MonoBehaviour
 {
-    // ---------- Otomatik başlatma (boş sahnede bile çalışır) ----------
+    // ---------- Otomatik başlatma ----------
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void AutoStart()
     {
@@ -32,169 +34,268 @@ public class WheelGame : MonoBehaviour
 #endif
     }
 
-    // ---------- Inspector ayarları ----------
-    // Varsayılan içerik: DefaultTopics.cs (tartışma konuları)
+    // ---------- Inspector ----------
+    [Header("Dönüş")]
+    public float spinDuration = 5f;
+    public int minFullTurns = 5;
+    public int maxFullTurns = 8;
 
     [Header("Çark etiketleri")]
     [Tooltip("Seçenek sayısı bu değerden fazlaysa çarkta metin yerine numara gösterilir.")]
     public int showTextOnWheelUpTo = 12;
 
-    [Header("Dönüş ayarları")]
-    public float spinDuration = 4.5f;
-    public int minFullTurns = 4;
-    public int maxFullTurns = 7;
+    [Header("Ses")]
     public bool playSounds = true;
 
-    static readonly Color[] Palette =
-    {
-        new Color32(239, 71, 111, 255), new Color32(255, 159, 28, 255),
-        new Color32(255, 209, 102, 255), new Color32(6, 214, 160, 255),
-        new Color32(17, 138, 178, 255), new Color32(131, 56, 236, 255),
-        new Color32(58, 134, 255, 255), new Color32(251, 86, 7, 255),
-        new Color32(46, 196, 182, 255), new Color32(255, 0, 110, 255),
-    };
+    // ---------- Tema ----------
+    static readonly Color BgTop = new Color32(52, 22, 92, 255);
+    static readonly Color BgBottom = new Color32(8, 10, 32, 255);
+    static readonly Color PanelFill = new Color32(30, 24, 62, 235);
+    static readonly Color PanelBorder = new Color(1f, 0.78f, 0.24f, 0.35f);
+    static readonly Color Green = new Color32(16, 185, 129, 255);
+    static readonly Color Blue = new Color32(59, 130, 246, 255);
+    static readonly Color Purple = new Color32(139, 92, 246, 255);
+    static readonly Color Red = new Color32(225, 29, 72, 255);
+    static readonly Color Gray = new Color32(88, 86, 120, 255);
+    static readonly Color BulbOn = new Color32(255, 247, 200, 255);
+    static readonly Color BulbOff = new Color32(150, 90, 20, 255);
 
-    const int TexSize = 512;
-    const float WheelSize = 760f;
-    const string PrefsData = "CarkOyunu_Data_v2";
-
-    [System.Serializable]
-    class SaveData
-    {
-        public List<WheelItem> items = new List<WheelItem>();
-        public List<WheelItem> removed = new List<WheelItem>();
-    }
-
-    readonly Color bgColor = new Color32(22, 27, 48, 255);
-    readonly Color panelColor = new Color32(36, 43, 74, 255);
-    readonly Color accent = new Color32(255, 196, 0, 255);
+    const float WheelDisplay = 680f;
+    const float FrameDisplay = 770f;
+    const float FrameInner = 0.875f;
+    const int WheelTexSize = 512;
+    static readonly Vector2 WheelCenter = new Vector2(-400, -25);
 
     // ---------- Durum ----------
-    List<WheelItem> items = new List<WheelItem>();
-    List<WheelItem> removed = new List<WheelItem>();
+    WheelLibrary lib;
+    WheelSet current;
     bool spinning;
     int pendingResult = -1;
+    int bulbMode;          // 0 bekleme, 1 dönüş, 2 kazanma
+    float bulbTimer, pointerKick;
 
-    // ---------- UI referansları ----------
-    Font font;
-    Sprite roundSprite, circleSprite;
-    RectTransform canvasRt, wheelRect, labelRoot, listContent, resultCard;
+    // ---------- Genel UI ----------
+    RectTransform canvasRt;
+    CanvasGroup menuCg, gameCg;
+
+    // Menü
+    RectTransform cardGrid, menuWheelRt;
+    readonly List<Texture2D> cardTextures = new List<Texture2D>();
+
+    // Oyun ekranı
+    Text gameTitle, remainingText, headerText, restoreText, emptyWheelText;
+    RectTransform wheelRect, labelRoot, listContent, pointerRt;
     RawImage wheelImage;
     Texture2D wheelTex;
     InputField input;
-    Button spinButton, addButton, restoreButton, clearButton, hubButton, defaultsButton;
-    Text headerText, restoreText, spinText, resultText, resultCategory, resultTitle;
-    GameObject resultPanel;
+    Button spinButton, hubButton, addButton, restoreButton, clearButton, defaultsButton, backButton;
     readonly List<Button> rowButtons = new List<Button>();
     readonly List<Text> segmentLabels = new List<Text>();
+    readonly List<Image> bulbs = new List<Image>();
 
+    // Sonuç kartı
+    GameObject resultPanel;
+    RectTransform resultCard, sunburstRt;
+    Image resultChip;
+    Text resultChipText, resultTitle, resultText, resultPrimaryText, resultSecondaryText;
+    Image resultPrimaryImg, resultSecondaryImg;
+    Action onResultPrimary, onResultSecondary;
+    Confetti confetti;
+
+    // Diyalog
+    GameObject dialog;
+    RectTransform dialogCard;
+    Text dialogTitle, dialogMsg, dialogYesText;
+    Image dialogYesImg;
+    InputField dialogInput;
+    bool dialogWithInput;
+    Action<string> dialogAction;
+
+    // Ses
     AudioSource audioSrc;
-    AudioClip tickClip, winClip;
+    AudioClip tickClip, winClip, clickClip;
 
     // =============================================================
     void Start()
     {
-        LoadFont();
-        roundSprite = MakeRoundedSprite(64, 22);
-        circleSprite = MakeRoundedSprite(128, 64);
-        wheelTex = new Texture2D(TexSize, TexSize, TextureFormat.RGBA32, false)
-        {
-            wrapMode = TextureWrapMode.Clamp,
-            filterMode = FilterMode.Bilinear
-        };
+        UIKit.Init();
+        lib = WheelLibrary.Load();
+        wheelTex = WheelRenderer.NewTexture(WheelTexSize);
 
         EnsureCameraAndEventSystem();
         SetupAudio();
-        LoadItems();
         BuildUI();
-        RefreshAll();
+
+        RebuildMenu();
+        menuCg.gameObject.SetActive(true);
+        menuCg.alpha = 1f;
+        gameCg.gameObject.SetActive(false);
     }
 
     void Update()
     {
-        // Boşluk tuşu ile çevir (yazı yazarken değil)
-        if (!spinning && resultPanel != null && !resultPanel.activeSelf &&
-            (input == null || !input.isFocused) && SpacePressed())
+        if (menuCg == null) return; // arayüz henüz kurulmadı
+        float dt = Time.unscaledDeltaTime;
+        bool overlayOpen = resultPanel.activeSelf || dialog.activeSelf;
+        bool inGame = gameCg.gameObject.activeSelf && gameCg.interactable;
+
+        // Menüdeki dekoratif çark yavaşça döner
+        if (menuCg.gameObject.activeSelf)
+            menuWheelRt.localEulerAngles = new Vector3(0, 0, Time.unscaledTime * 6f);
+
+        // Kazanma ekranındaki ışık hüzmeleri
+        if (resultPanel.activeSelf)
+            sunburstRt.localEulerAngles = new Vector3(0, 0, -Time.unscaledTime * 12f);
+
+        if (inGame)
+        {
+            UpdateBulbs(dt);
+            pointerKick = Mathf.Lerp(pointerKick, 0f, 1f - Mathf.Exp(-14f * dt));
+            pointerRt.localEulerAngles = new Vector3(0, 0, pointerKick);
+        }
+
+        // Tıklanan buton seçili kalmasın (Boşluk/Enter onu tekrar tetiklemesin)
+        var es = EventSystem.current;
+        if (es != null && es.currentSelectedGameObject != null &&
+            es.currentSelectedGameObject.GetComponent<Button>() != null)
+            es.SetSelectedGameObject(null);
+
+        // Klavye
+        bool typing = input.isFocused || dialogInput.isFocused;
+        if (KeyPressed(Key.Escape))
+        {
+            if (dialog.activeSelf) dialog.SetActive(false);
+            else if (inGame && !spinning && !resultPanel.activeSelf) BackToMenu();
+        }
+        if (inGame && !overlayOpen && !typing && !spinning && KeyPressed(Key.Space))
             TrySpin();
     }
 
     // =============================================================
-    //  VERİ
+    //  EKRAN GEÇİŞLERİ
     // =============================================================
-    void LoadItems()
+    void OpenWheel(WheelSet w)
     {
-        items = new List<WheelItem>();
-        removed = new List<WheelItem>();
-        string json = PlayerPrefs.GetString(PrefsData, "");
-        if (!string.IsNullOrEmpty(json))
-        {
-            try
-            {
-                var data = JsonUtility.FromJson<SaveData>(json);
-                if (data != null)
-                {
-                    if (data.items != null) items = data.items;
-                    if (data.removed != null) removed = data.removed;
-                    return;
-                }
-            }
-            catch { /* bozuk kayıt: varsayılana dön */ }
-        }
-        items.AddRange(DefaultTopics.All);
+        current = w;
+        wheelRect.localEulerAngles = Vector3.zero;
+        input.text = "";
+        RefreshGame();
+        SwitchScreen(true);
     }
 
-    void Save()
-    {
-        var data = new SaveData { items = items, removed = removed };
-        PlayerPrefs.SetString(PrefsData, JsonUtility.ToJson(data));
-        PlayerPrefs.Save();
-    }
-
-    void LoadDefaults()
+    void BackToMenu()
     {
         if (spinning) return;
-        items = new List<WheelItem>(DefaultTopics.All);
-        removed = new List<WheelItem>();
-        Save();
-        RefreshAll();
+        RebuildMenu();
+        SwitchScreen(false);
     }
 
+    Coroutine menuFade, gameFade;
+
+    void SwitchScreen(bool game)
+    {
+        if (menuFade != null) StopCoroutine(menuFade);
+        if (gameFade != null) StopCoroutine(gameFade);
+        menuFade = StartCoroutine(Fade(menuCg, !game));
+        gameFade = StartCoroutine(Fade(gameCg, game));
+    }
+
+    IEnumerator Fade(CanvasGroup cg, bool show)
+    {
+        if (show)
+        {
+            cg.gameObject.SetActive(true);
+            cg.alpha = 0f;
+        }
+        cg.interactable = show;
+        cg.blocksRaycasts = show;
+        float from = cg.alpha, to = show ? 1f : 0f, t = 0f, d = 0.3f;
+        var rt = (RectTransform)cg.transform;
+        while (t < d)
+        {
+            t += Time.unscaledDeltaTime;
+            float k = Mathf.SmoothStep(0f, 1f, t / d);
+            cg.alpha = Mathf.Lerp(from, to, k);
+            float s = show ? Mathf.Lerp(1.04f, 1f, k) : Mathf.Lerp(1f, 0.97f, k);
+            rt.localScale = new Vector3(s, s, 1f);
+            yield return null;
+        }
+        cg.alpha = to;
+        rt.localScale = Vector3.one;
+        if (!show) cg.gameObject.SetActive(false);
+    }
+
+    IEnumerator PopIn(RectTransform rt)
+    {
+        float t = 0f, d = 0.4f;
+        while (t < d)
+        {
+            t += Time.unscaledDeltaTime;
+            float k = Mathf.Clamp01(t / d);
+            const float s = 1.70158f; // back-out
+            float e = 1f + (s + 1f) * Mathf.Pow(k - 1f, 3) + s * Mathf.Pow(k - 1f, 2);
+            rt.localScale = Vector3.one * Mathf.LerpUnclamped(0.4f, 1f, e);
+            yield return null;
+        }
+        rt.localScale = Vector3.one;
+    }
+
+    // =============================================================
+    //  VERİ İŞLEMLERİ
+    // =============================================================
     void AddItemFromInput()
     {
-        if (spinning) return;
+        if (spinning || current == null) return;
         string t = input.text.Trim().Replace("\n", " ");
         if (t.Length == 0) return;
-        items.Add(new WheelItem("Eklenen", "", t));
+        current.items.Add(new WheelItem(current.custom ? current.name : "Eklenen", "", t));
         input.text = "";
-        Save();
-        RefreshAll();
+        lib.Save();
+        RefreshGame();
         input.ActivateInputField();
+        PlaySound(clickClip, 0.5f);
     }
 
     void RemoveItemAt(int i)
     {
-        if (spinning || i < 0 || i >= items.Count) return;
-        items.RemoveAt(i);
-        Save();
-        RefreshAll();
+        if (spinning || i < 0 || i >= current.items.Count) return;
+        current.items.RemoveAt(i);
+        lib.Save();
+        RefreshGame();
     }
 
     void RestoreRemoved()
     {
-        if (spinning || removed.Count == 0) return;
-        items.AddRange(removed);
-        removed.Clear();
-        Save();
-        RefreshAll();
+        if (spinning || current.removed.Count == 0) return;
+        current.items.AddRange(current.removed);
+        current.removed.Clear();
+        lib.Save();
+        RefreshGame();
+    }
+
+    void ResetToDefaults()
+    {
+        if (spinning || current.custom) return;
+        ShowDialog("Konuları Yükle", "\"" + current.name + "\" çarkı başlangıç konularıyla yeniden doldurulsun mu?\nEklediğiniz seçenekler silinir.",
+            false, "Yükle", Purple, _ =>
+            {
+                current.items = WheelLibrary.DefaultItemsFor(current);
+                current.removed.Clear();
+                lib.Save();
+                RefreshGame();
+            });
     }
 
     void ClearAll()
     {
         if (spinning) return;
-        items.Clear();
-        removed.Clear();
-        Save();
-        RefreshAll();
+        ShowDialog("Hepsini Sil", "Bu çarktaki tüm seçenekler silinsin mi?", false, "Sil", Red, _ =>
+        {
+            current.items.Clear();
+            current.removed.Clear();
+            lib.Save();
+            RefreshGame();
+        });
     }
 
     // =============================================================
@@ -202,16 +303,17 @@ public class WheelGame : MonoBehaviour
     // =============================================================
     void TrySpin()
     {
-        if (spinning || items.Count == 0) return;
+        if (spinning || current == null || current.items.Count == 0) return;
         StartCoroutine(SpinRoutine());
     }
 
     IEnumerator SpinRoutine()
     {
         spinning = true;
+        bulbMode = 1;
         SetInteractable(false);
 
-        int n = items.Count;
+        int n = current.items.Count;
         float seg = 360f / n;
         int target = Random.Range(0, n);
         float targetAngle = target * seg + Random.Range(0.15f, 0.85f) * seg;
@@ -219,6 +321,15 @@ public class WheelGame : MonoBehaviour
         float start = wheelRect.localEulerAngles.z;
         float diff = Mathf.Repeat(targetAngle - Mathf.Repeat(start, 360f), 360f);
         float end = start + diff + 360f * Random.Range(minFullTurns, maxFullTurns + 1);
+
+        // kısa geri çekilme (anticipation)
+        float back = 0f;
+        while (back < 0.18f)
+        {
+            back += Time.deltaTime;
+            wheelRect.localEulerAngles = new Vector3(0, 0, start - Mathf.Sin(Mathf.Clamp01(back / 0.18f) * Mathf.PI) * 6f);
+            yield return null;
+        }
 
         int lastIdx = IndexAt(start, n);
         float t = 0f;
@@ -230,197 +341,151 @@ public class WheelGame : MonoBehaviour
             float ang = Mathf.Lerp(start, end, eased);
             wheelRect.localEulerAngles = new Vector3(0, 0, ang);
             int idx = IndexAt(ang, n);
-            if (idx != lastIdx) { lastIdx = idx; PlaySound(tickClip, 0.35f); }
+            if (idx != lastIdx)
+            {
+                lastIdx = idx;
+                pointerKick = 22f;
+                PlaySound(tickClip, 0.3f);
+            }
             yield return null;
         }
         wheelRect.localEulerAngles = new Vector3(0, 0, end);
 
         int result = IndexAt(end, n);
         pendingResult = result;
+        bulbMode = 2;
         PlaySound(winClip, 0.6f);
 
-        // Seçilen dilim öne çıkar (yanıp söner)
+        // seçilen dilim yanıp söner
         for (int i = 0; i < 6; i++)
         {
             DrawWheel(i % 2 == 0 ? result : -1);
-            yield return new WaitForSeconds(0.18f);
+            yield return new WaitForSeconds(0.16f);
         }
         DrawWheel(result);
+        yield return new WaitForSeconds(0.25f);
 
-        // Sonuç kartı
-        var it = items[result];
-        resultCategory.text = "★  " + (string.IsNullOrEmpty(it.category) ? "ÇARKTAN ÇIKAN" : it.category) + "  ★";
-        resultTitle.text = it.title ?? "";
-        resultText.text = it.text;
-        resultPanel.SetActive(true);
-        resultPanel.transform.SetAsLastSibling();
-        StartCoroutine(PopIn(resultCard));
+        var it = current.items[result];
+        Color chipCol = WheelRenderer.SegmentColor(result, n);
+        ShowResultCard(
+            string.IsNullOrEmpty(it.category) ? "ÇARKTAN ÇIKAN" : it.category, chipCol,
+            it.title ?? "", it.text,
+            "Tartışıldı  •  Çarktan Çıkar", Green, () => ResolveResult(true),
+            "Çarkta Kalsın", Gray, () => ResolveResult(false));
+        confetti.Burst(140, WheelRenderer.Palette);
     }
 
-    // Pointer üstte; çark z ekseninde (saat yönü tersine) döner.
-    // Saat yönünde açı ölçüsüyle, pointer altındaki yerel açı = z açısı.
+    /// Gösterge üstte; çark z ekseninde döner. Saat yönünde ölçülen yerel açı = z açısı.
     static int IndexAt(float zAngle, int n)
     {
         float a = Mathf.Repeat(zAngle, 360f);
         return Mathf.Min((int)(a / (360f / n)), n - 1);
     }
 
-    void OnResultContinue(bool removeFromWheel)
+    void ResolveResult(bool remove)
     {
-        if (pendingResult >= 0 && pendingResult < items.Count && removeFromWheel)
+        if (remove && pendingResult >= 0 && pendingResult < current.items.Count)
         {
-            removed.Add(items[pendingResult]);
-            items.RemoveAt(pendingResult);
-            Save();
+            current.removed.Add(current.items[pendingResult]);
+            current.items.RemoveAt(pendingResult);
+            lib.Save();
         }
         pendingResult = -1;
-        resultPanel.SetActive(false);
+        HideResult();
         spinning = false;
-        RefreshAll();
+        bulbMode = 0;
+        RefreshGame();
+
+        if (remove && current.items.Count == 0 && current.Total > 0)
+            ShowComplete();
     }
 
-    IEnumerator PopIn(RectTransform rt)
+    void ShowComplete()
     {
-        float t = 0f, d = 0.35f;
-        while (t < d)
-        {
-            t += Time.unscaledDeltaTime;
-            float k = Mathf.Clamp01(t / d);
-            // back-out easing
-            float s = 1.70158f;
-            float e = 1f + (s + 1f) * Mathf.Pow(k - 1f, 3) + s * Mathf.Pow(k - 1f, 2);
-            rt.localScale = Vector3.one * Mathf.LerpUnclamped(0.3f, 1f, e);
-            yield return null;
-        }
-        rt.localScale = Vector3.one;
+        ShowResultCard("ÇARK TAMAMLANDI", UIKit.Gold, "Tebrikler!",
+            "\"" + current.name + "\" çarkındaki tüm konular tartışıldı.",
+            "Baştan Başla", Green, () => { HideResult(); RestoreRemoved(); },
+            "Menüye Dön", Gray, () => { HideResult(); BackToMenu(); });
+        confetti.Burst(220, WheelRenderer.Palette);
+        PlaySound(winClip, 0.7f);
     }
 
     // =============================================================
     //  YENİLEME
     // =============================================================
-    void RefreshAll()
+    void RefreshGame()
     {
+        if (current == null) return;
         DrawWheel(-1);
         RebuildList();
-        headerText.text = "Seçenekler (" + items.Count + ")";
-        restoreText.text = "Çıkanları Geri Getir (" + removed.Count + ")";
-        spinText.text = items.Count == 0 ? "Seçenek ekle!" : "ÇEVİR";
+        gameTitle.text = current.name;
+        remainingText.text = "Kalan  " + current.items.Count + " / " + current.Total;
+        headerText.text = "Seçenekler (" + current.items.Count + ")";
+        restoreText.text = "Geri Getir (" + current.removed.Count + ")";
+        emptyWheelText.gameObject.SetActive(current.items.Count == 0);
+        defaultsButton.gameObject.SetActive(!current.custom);
         SetInteractable(!spinning);
     }
 
     void SetInteractable(bool on)
     {
-        spinButton.interactable = on && items.Count > 0;
-        hubButton.interactable = on && items.Count > 0;
+        bool has = current != null && current.items.Count > 0;
+        spinButton.interactable = on && has;
+        hubButton.interactable = on && has;
         addButton.interactable = on;
         input.interactable = on;
-        restoreButton.interactable = on && removed.Count > 0;
-        clearButton.interactable = on && (items.Count > 0 || removed.Count > 0);
+        backButton.interactable = on;
+        restoreButton.interactable = on && current != null && current.removed.Count > 0;
+        clearButton.interactable = on && current != null && current.Total > 0;
         defaultsButton.interactable = on;
         foreach (var b in rowButtons) if (b) b.interactable = on;
     }
 
-    // ---------- Çark çizimi (prosedürel doku) ----------
-    void DrawWheel(int highlight)
+    void UpdateBulbs(float dt)
     {
-        int n = items.Count;
-        var px = new Color32[TexSize * TexSize];
-        float c = (TexSize - 1) / 2f;
-        float rOuter = c;
-        float rRing = c - 14f;
-        float seg = n > 0 ? 360f / n : 360f;
-        Color ring = new Color32(255, 214, 90, 255);
-        Color ringDark = new Color32(180, 120, 20, 255);
-
-        for (int y = 0; y < TexSize; y++)
+        bulbTimer += dt;
+        int count = bulbs.Count;
+        for (int i = 0; i < count; i++)
         {
-            float dy = y - c;
-            for (int x = 0; x < TexSize; x++)
-            {
-                float dx = x - c;
-                float d = Mathf.Sqrt(dx * dx + dy * dy);
-                if (d > rOuter + 1f) { px[y * TexSize + x] = new Color32(0, 0, 0, 0); continue; }
-
-                Color col;
-                if (d > rRing)
-                {
-                    float k = (d - rRing) / (rOuter - rRing);
-                    col = Color.Lerp(ring, ringDark, Mathf.Abs(k - 0.5f) * 2f);
-                }
-                else if (n == 0)
-                {
-                    col = new Color32(70, 78, 110, 255);
-                }
-                else
-                {
-                    float a = Mathf.Atan2(dx, dy) * Mathf.Rad2Deg;
-                    if (a < 0) a += 360f;
-                    int i = Mathf.Min((int)(a / seg), n - 1);
-                    col = SegmentColor(i, n);
-                    // hafif radyal gölge
-                    col = Color.Lerp(col, col * 0.75f, Mathf.Clamp01(d / rRing) * 0.5f);
-
-                    if (n > 1)
-                    {
-                        float local = a - i * seg;
-                        float edgePx = Mathf.Min(local, seg - local) * Mathf.Deg2Rad * d;
-                        if (edgePx < 2f) col = Color.Lerp(Color.white, col, edgePx / 2f);
-                    }
-                    if (highlight >= 0)
-                        col = i == highlight ? Color.Lerp(col, Color.white, 0.3f)
-                                             : Color.Lerp(col, Color.black, 0.65f);
-                    col.a = 1f;
-                }
-                col.a = Mathf.Clamp01(rOuter - d + 0.5f);
-                px[y * TexSize + x] = col;
-            }
+            bool on;
+            if (bulbMode == 1) on = (i + (int)(bulbTimer * 16f)) % 4 == 0;
+            else if (bulbMode == 2) on = (int)(bulbTimer * 6f) % 2 == 0;
+            else on = (i + (int)(bulbTimer * 1.6f)) % 2 == 0;
+            bulbs[i].color = on ? BulbOn : BulbOff;
         }
-        wheelTex.SetPixels32(px);
-        wheelTex.Apply();
-        wheelImage.texture = wheelTex;
-
-        RebuildLabels(highlight);
     }
 
-    static Color SegmentColor(int i, int n)
+    void DrawWheel(int highlight)
     {
-        int idx = i % Palette.Length;
-        // son dilim ilk dilimle aynı renk olmasın
-        if (n > 1 && i == n - 1 && idx == 0) idx = 1 + (i % (Palette.Length - 1));
-        return Palette[idx];
+        int n = current != null ? current.items.Count : 0;
+        WheelRenderer.Draw(wheelTex, n, highlight);
+        wheelImage.texture = wheelTex;
+        RebuildLabels(highlight);
     }
 
     void RebuildLabels(int highlight)
     {
-        int n = items.Count;
-        // dilim etiketleri yalnızca sayı değiştiğinde yeniden oluşturulur
+        int n = current.items.Count;
         if (segmentLabels.Count != n)
         {
             foreach (Transform ch in labelRoot) Destroy(ch.gameObject);
             segmentLabels.Clear();
             for (int i = 0; i < n; i++)
             {
-                var rt = NewRect("Etiket" + i, labelRoot);
-                var t = AddText(rt, "", 30, TextAnchor.MiddleCenter, Color.white);
-                t.resizeTextForBestFit = true;
-                t.resizeTextMinSize = 10;
-                t.horizontalOverflow = HorizontalWrapMode.Wrap;
-                t.verticalOverflow = VerticalWrapMode.Truncate;
-                t.raycastTarget = false;
-                var o = rt.gameObject.AddComponent<Outline>();
-                o.effectColor = new Color(0, 0, 0, 0.7f);
-                o.effectDistance = new Vector2(2, -2);
+                var rt = UIKit.Rect("Etiket" + i, labelRoot);
+                var t = UIKit.Txt(rt, "", 30, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+                UIKit.AddOutline(t, new Color(0, 0, 0, 0.55f), 1.5f);
                 segmentLabels.Add(t);
             }
         }
         if (n == 0) return;
 
         float seg = 360f / n;
-        float radius = WheelSize / 2f;
-        float r0 = radius * 0.58f;
-        float width = radius * 0.62f;
-        float height = Mathf.Min(90f, 2f * Mathf.PI * r0 / n * 0.9f);
-        int maxSize = n <= 6 ? 34 : n <= 10 ? 28 : n <= 16 ? 22 : 16;
+        float radius = WheelDisplay / 2f;
+        bool numbers = n > showTextOnWheelUpTo;
+        float r0 = numbers ? radius * 0.8f : radius * 0.58f;
+        float arc = 2f * Mathf.PI * r0 / n;
+        int textMax = n <= 6 ? 32 : n <= 10 ? 26 : 22;
 
         for (int i = 0; i < n; i++)
         {
@@ -430,67 +495,181 @@ public class WheelGame : MonoBehaviour
             var rt = t.rectTransform;
             rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
             rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.sizeDelta = new Vector2(width, height);
             rt.anchoredPosition = new Vector2(Mathf.Sin(rad), Mathf.Cos(rad)) * r0;
-            rt.localEulerAngles = new Vector3(0, 0, 90f - mid);
-            bool numbers = n > showTextOnWheelUpTo;
-            t.text = numbers ? (i + 1).ToString() : items[i].Label;
-            int size = numbers ? Mathf.Clamp(Mathf.RoundToInt(height * 0.8f), 12, 40) : maxSize;
-            t.resizeTextMaxSize = size;
-            t.fontSize = size;
-            t.color = (highlight < 0 || highlight == i) ? Color.white : new Color(1, 1, 1, 0.3f);
+            if (numbers)
+            {
+                // numara dik durur, üstü dışa bakar
+                float h = Mathf.Clamp(arc * 0.9f, 14f, 60f);
+                rt.sizeDelta = new Vector2(h * 1.6f, h);
+                rt.localEulerAngles = new Vector3(0, 0, -mid);
+                t.text = (i + 1).ToString();
+                t.BestFit(10, Mathf.Clamp(Mathf.RoundToInt(h * 0.85f), 10, 40));
+            }
+            else
+            {
+                // metin merkezden dışa doğru okunur
+                rt.sizeDelta = new Vector2(radius * 0.6f, Mathf.Min(90f, arc * 0.9f));
+                rt.localEulerAngles = new Vector3(0, 0, 90f - mid);
+                t.text = current.items[i].Label;
+                t.BestFit(10, textMax);
+            }
+            t.color = (highlight < 0 || highlight == i) ? Color.white : new Color(1, 1, 1, 0.28f);
         }
     }
 
-    // ---------- Liste ----------
     void RebuildList()
     {
         foreach (Transform ch in listContent) Destroy(ch.gameObject);
         rowButtons.Clear();
+        int n = current.items.Count;
 
-        if (items.Count == 0)
+        if (n == 0)
         {
-            var rt = NewRect("Bos", listContent);
-            rt.gameObject.AddComponent<LayoutElement>().preferredHeight = 80;
-            AddText(rt, "Henüz seçenek yok. Yukarıdan ekleyin.", 26, TextAnchor.MiddleCenter,
-                new Color(1, 1, 1, 0.5f));
+            var rt = UIKit.Rect("Bos", listContent);
+            rt.gameObject.AddComponent<LayoutElement>().preferredHeight = 120;
+            UIKit.Txt(rt, "Henüz seçenek yok.\nYukarıdaki kutudan ekleyin.", 26, new Color(1, 1, 1, 0.5f));
             return;
         }
 
-        for (int i = 0; i < items.Count; i++)
+        for (int i = 0; i < n; i++)
         {
             int index = i;
-            var row = NewRect("Satir" + i, listContent);
-            var img = AddImage(row, new Color(1, 1, 1, 0.07f), roundSprite);
-            img.raycastTarget = false;
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 78;
+            var row = UIKit.Rect("Satir" + i, listContent);
+            UIKit.Img(row, new Color(1, 1, 1, 0.06f), UIKit.Rounded);
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 76;
 
-            var dot = NewRect("Renk", row);
-            SetRect(dot, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(26, 0), new Vector2(22, 22));
-            AddImage(dot, SegmentColor(i, items.Count), circleSprite);
+            var chip = UIKit.Rect("Numara", row).Place(new Vector2(0, 0.5f), new Vector2(36, 0), new Vector2(48, 48));
+            UIKit.Img(chip, WheelRenderer.SegmentColor(i, n), UIKit.Orb);
+            UIKit.AddShadow(UIKit.Txt(UIKit.Rect("N", chip).Fill(), (i + 1).ToString(), 22, Color.white,
+                TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(10, 22), 1.5f, 0.6f);
 
-            var txtRt = NewRect("Yazi", row);
-            Stretch(txtRt, new Vector2(50, 4), new Vector2(-80, -4));
-            var t = AddText(txtRt, (i + 1) + ".  " + items[i].Label, 24, TextAnchor.MiddleLeft, Color.white);
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.verticalOverflow = VerticalWrapMode.Truncate;
-            t.resizeTextForBestFit = true;
-            t.resizeTextMinSize = 14;
-            t.resizeTextMaxSize = 24;
+            var txtRt = UIKit.Rect("Yazi", row).Fill(74, 4, 72, 4);
+            UIKit.Txt(txtRt, current.items[i].Label, 23, Color.white, TextAnchor.MiddleLeft).BestFit(13, 23);
 
-            var del = MakeButton(row, "X", new Color32(220, 60, 80, 255), () => RemoveItemAt(index), out _);
-            var drt = (RectTransform)del.transform;
-            SetRect(drt, new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-38, 0), new Vector2(52, 46));
+            var del = UIKit.Btn(row, "X", new Color32(190, 40, 70, 255), () => RemoveItemAt(index), 24);
+            ((RectTransform)del.transform).Place(new Vector2(1, 0.5f), new Vector2(-36, 0), new Vector2(48, 48));
             rowButtons.Add(del);
         }
     }
 
     // =============================================================
-    //  UI KURULUMU
+    //  MENÜ
+    // =============================================================
+    void RebuildMenu()
+    {
+        foreach (Transform ch in cardGrid) Destroy(ch.gameObject);
+        foreach (var tex in cardTextures) if (tex) Destroy(tex);
+        cardTextures.Clear();
+
+        foreach (var w in lib.wheels) BuildWheelCard(w);
+        BuildNewWheelCard();
+    }
+
+    void BuildWheelCard(WheelSet w)
+    {
+        Color accent = WheelRenderer.PaletteAt(w.colorIndex);
+        var card = UIKit.Rect("Kart_" + w.name, cardGrid);
+        var bg = UIKit.AddShadow(UIKit.Img(card, Color.Lerp(PanelFill, accent, 0.18f), UIKit.RoundedGrad, true), 8f, 0.45f);
+        var btn = card.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        var nav = btn.navigation; nav.mode = Navigation.Mode.None; btn.navigation = nav;
+        btn.onClick.AddListener(() => { PlaySound(clickClip, 0.5f); OpenWheel(w); });
+        card.gameObject.AddComponent<HoverScale>().hoverScale = 1.04f;
+
+        // üst renk şeridi
+        var strip = UIKit.Rect("Serit", card);
+        strip.anchorMin = new Vector2(0, 1); strip.anchorMax = new Vector2(1, 1);
+        strip.pivot = new Vector2(0.5f, 1); strip.sizeDelta = new Vector2(-40, 6); strip.anchoredPosition = new Vector2(0, -8);
+        UIKit.Img(strip, accent, UIKit.Pill);
+
+        // mini çark
+        var glow = UIKit.Rect("Isik", card).Place(new Vector2(0, 0.5f), new Vector2(92, -4), new Vector2(200, 200));
+        UIKit.Img(glow, new Color(accent.r, accent.g, accent.b, 0.35f), UIKit.Glow);
+        var ring = UIKit.Rect("Halka", card).Place(new Vector2(0, 0.5f), new Vector2(92, -4), new Vector2(138, 138));
+        UIKit.Img(ring, UIKit.Gold, UIKit.Circle);
+        var mini = UIKit.Rect("MiniCark", card).Place(new Vector2(0, 0.5f), new Vector2(92, -4), new Vector2(128, 128));
+        var tex = WheelRenderer.NewTexture(128);
+        WheelRenderer.Draw(tex, Mathf.Clamp(w.Total, 3, 10), -1, w.colorIndex);
+        cardTextures.Add(tex);
+        var raw = mini.gameObject.AddComponent<RawImage>();
+        raw.texture = tex;
+        raw.raycastTarget = false;
+        var dot = UIKit.Rect("Merkez", mini).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(26, 26));
+        UIKit.Img(dot, UIKit.Gold, UIKit.Orb);
+
+        // ad
+        var nameRt = UIKit.Rect("Ad", card).Fill(176, 96, w.custom ? 70 : 20, 24);
+        UIKit.AddShadow(UIKit.Txt(nameRt, w.name, 30, Color.white, TextAnchor.MiddleLeft, FontStyle.Bold).BestFit(16, 30), 2f, 0.4f);
+
+        // bilgi
+        var infoRt = UIKit.Rect("Bilgi", card).Fill(176, 56, 20, 118);
+        string info = w.Total == 0 ? "Boş çark - seçenek ekle"
+            : w.items.Count == 0 ? "Tamamlandı  •  " + w.Total + " konu"
+            : w.items.Count + " / " + w.Total + " konu kaldı";
+        UIKit.Txt(infoRt, info, 22, new Color(1, 1, 1, 0.72f), TextAnchor.MiddleLeft).BestFit(12, 22);
+
+        // ilerleme çubuğu
+        var barBg = UIKit.Rect("Cubuk", card).Fill(176, 30, 28, 163);
+        UIKit.Img(barBg, new Color(0, 0, 0, 0.35f), UIKit.Pill);
+        float ratio = w.Total == 0 ? 0f : w.items.Count / (float)w.Total;
+        if (ratio > 0f)
+        {
+            var bar = UIKit.Rect("Dolu", barBg);
+            bar.anchorMin = Vector2.zero; bar.anchorMax = new Vector2(ratio, 1f);
+            bar.offsetMin = Vector2.zero; bar.offsetMax = Vector2.zero;
+            UIKit.Img(bar, accent, UIKit.Pill);
+        }
+
+        // özel çarkı silme
+        if (w.custom)
+        {
+            var del = UIKit.Btn(card, "X", new Color32(190, 40, 70, 255), () =>
+                ShowDialog("Çarkı Sil", "\"" + w.name + "\" çarkı silinsin mi?", false, "Sil", Red, _ =>
+                {
+                    lib.wheels.Remove(w);
+                    lib.Save();
+                    RebuildMenu();
+                }), 22);
+            ((RectTransform)del.transform).Place(new Vector2(1, 1), new Vector2(-38, -40), new Vector2(44, 44));
+        }
+    }
+
+    void BuildNewWheelCard()
+    {
+        var card = UIKit.Rect("Kart_Yeni", cardGrid);
+        var bg = UIKit.Img(card, new Color(1f, 0.78f, 0.24f, 0.35f), UIKit.RoundedGrad, true);
+        var btn = card.gameObject.AddComponent<Button>();
+        btn.targetGraphic = bg;
+        var nav = btn.navigation; nav.mode = Navigation.Mode.None; btn.navigation = nav;
+        btn.onClick.AddListener(() =>
+        {
+            PlaySound(clickClip, 0.5f);
+            ShowDialog("Yeni Çark", "", true, "Oluştur", Green, wheelName =>
+            {
+                var w = lib.AddCustom(wheelName);
+                OpenWheel(w);
+            });
+        });
+        card.gameObject.AddComponent<HoverScale>().hoverScale = 1.04f;
+
+        var inner = UIKit.Rect("Ic", card).Fill(3, 3, 3, 3);
+        UIKit.Img(inner, new Color(0.1f, 0.07f, 0.22f, 0.92f), UIKit.Rounded);
+
+        var plus = UIKit.Rect("Arti", card).Place(new Vector2(0.5f, 0.5f), new Vector2(0, 26), new Vector2(84, 84));
+        UIKit.Img(plus, UIKit.Gold, UIKit.Orb);
+        UIKit.Txt(UIKit.Rect("P", plus).Fill(0, 6, 0, 0), "+", 64, UIKit.Ink, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        var lbl = UIKit.Rect("Yazi", card).Fill(10, 18, 10, 150);
+        UIKit.Txt(lbl, "Yeni Çark Oluştur", 26, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
+    }
+
+    // =============================================================
+    //  ARAYÜZ KURULUMU
     // =============================================================
     void BuildUI()
     {
         var canvasGo = new GameObject("Canvas", typeof(RectTransform));
+        canvasGo.layer = 5;
         var canvas = canvasGo.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         var scaler = canvasGo.AddComponent<CanvasScaler>();
@@ -500,106 +679,204 @@ public class WheelGame : MonoBehaviour
         canvasGo.AddComponent<GraphicRaycaster>();
         canvasRt = (RectTransform)canvasGo.transform;
 
-        // Arka plan
-        var bg = NewRect("ArkaPlan", canvasRt);
-        Stretch(bg, Vector2.zero, Vector2.zero);
-        AddImage(bg, bgColor, null).raycastTarget = false;
+        // Arka plan: gradyan + ışık lekeleri + süzülen parçacıklar
+        var bg = UIKit.Rect("ArkaPlan", canvasRt).Fill();
+        var bgRaw = bg.gameObject.AddComponent<RawImage>();
+        bgRaw.texture = UIKit.MakeVerticalGradient(BgTop, BgBottom);
+        bgRaw.raycastTarget = false;
 
-        // Başlık
-        var title = NewRect("Baslik", canvasRt);
-        SetRect(title, new Vector2(0.5f, 1), new Vector2(0.5f, 1), new Vector2(-380, -62), new Vector2(900, 90));
-        var tt = AddText(title, "ŞANS ÇARKI", 64, TextAnchor.MiddleCenter, accent);
-        tt.fontStyle = FontStyle.Bold;
+        var glowA = UIKit.Rect("IsikA", canvasRt).Place(new Vector2(0.5f, 0.5f), new Vector2(-520, 260), new Vector2(1300, 1300));
+        UIKit.Img(glowA, new Color(0.65f, 0.25f, 1f, 0.22f), UIKit.Glow);
+        var glowB = UIKit.Rect("IsikB", canvasRt).Place(new Vector2(0.5f, 0.5f), new Vector2(620, -320), new Vector2(1200, 1200));
+        UIKit.Img(glowB, new Color(1f, 0.3f, 0.5f, 0.14f), UIKit.Glow);
 
-        BuildWheel();
-        BuildSidePanel();
+        var particles = UIKit.Rect("Parcaciklar", canvasRt).Fill();
+        particles.gameObject.AddComponent<FloatingParticles>();
+
+        BuildMenuScreen();
+        BuildGameScreen();
         BuildResultPanel();
+        BuildDialog();
     }
 
-    void BuildWheel()
+    void BuildMenuScreen()
     {
-        Vector2 center = new Vector2(-380, -20);
+        var screen = UIKit.Rect("MenuEkrani", canvasRt).Fill();
+        menuCg = UIKit.Group(screen);
 
-        // gölge
-        var shadow = NewRect("CarkGolge", canvasRt);
-        SetRect(shadow, Vector2.one * 0.5f, Vector2.one * 0.5f, center + new Vector2(8, -12), Vector2.one * (WheelSize + 10));
-        AddImage(shadow, new Color(0, 0, 0, 0.35f), circleSprite).raycastTarget = false;
+        // dekoratif dev çark
+        menuWheelRt = UIKit.Rect("DekorCark", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -60), new Vector2(1500, 1500));
+        var deco = menuWheelRt.gameObject.AddComponent<RawImage>();
+        var decoTex = WheelRenderer.NewTexture(512);
+        WheelRenderer.Draw(decoTex, 16, -1);
+        deco.texture = decoTex;
+        deco.color = new Color(1, 1, 1, 0.06f);
+        deco.raycastTarget = false;
 
-        wheelRect = NewRect("Cark", canvasRt);
-        SetRect(wheelRect, Vector2.one * 0.5f, Vector2.one * 0.5f, center, Vector2.one * WheelSize);
+        // başlık
+        var titleGlow = UIKit.Rect("BaslikIsik", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -120), new Vector2(1100, 300));
+        UIKit.Img(titleGlow, new Color(1f, 0.75f, 0.2f, 0.18f), UIKit.Glow);
+
+        var title = UIKit.Rect("Baslik", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -112), new Vector2(1200, 120));
+        var tt = UIKit.Txt(title, "ŞANS ÇARKI", 96, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
+        UIKit.AddOutline(tt, new Color(0.45f, 0.2f, 0f, 0.9f), 3f);
+        UIKit.AddShadow(tt, 8f, 0.6f);
+
+        var sub = UIKit.Rect("AltBaslik", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -192), new Vector2(1200, 50));
+        UIKit.Txt(sub, "TARTIŞMA  •  ZİHİN FIRTINASI", 30, new Color(1, 1, 1, 0.85f), TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        var choose = UIKit.Rect("Sec", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -262), new Vector2(600, 44));
+        UIKit.Img(choose, new Color(1, 1, 1, 0.08f), UIKit.Pill);
+        UIKit.Txt(choose, "Bir çark seç", 26, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        // kart ızgarası (kaydırılabilir)
+        var scrollRt = UIKit.Rect("KartListesi", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -95), new Vector2(1680, 690));
+        UIKit.Img(scrollRt, new Color(0, 0, 0, 0), null, true); // boş alanda da kaydırılabilsin
+        var scroll = scrollRt.gameObject.AddComponent<ScrollRect>();
+        scroll.horizontal = false;
+        scroll.movementType = ScrollRect.MovementType.Elastic;
+        scroll.scrollSensitivity = 40f;
+
+        var viewport = UIKit.Rect("Viewport", scrollRt).Fill();
+        viewport.gameObject.AddComponent<RectMask2D>();
+
+        cardGrid = UIKit.Rect("Kartlar", viewport);
+        cardGrid.anchorMin = new Vector2(0, 1);
+        cardGrid.anchorMax = new Vector2(1, 1);
+        cardGrid.pivot = new Vector2(0.5f, 1);
+        cardGrid.anchoredPosition = Vector2.zero;
+        cardGrid.sizeDelta = Vector2.zero;
+        var grid = cardGrid.gameObject.AddComponent<GridLayoutGroup>();
+        grid.cellSize = new Vector2(390, 205);
+        grid.spacing = new Vector2(26, 26);
+        grid.padding = new RectOffset(12, 12, 14, 24);
+        grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+        grid.constraintCount = 4;
+        grid.childAlignment = TextAnchor.UpperCenter;
+        cardGrid.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        scroll.viewport = viewport;
+        scroll.content = cardGrid;
+
+        var foot = UIKit.Rect("Ipucu", screen).Place(new Vector2(0.5f, 0), new Vector2(0, 32), new Vector2(1200, 40));
+        UIKit.Txt(foot, "Boşluk: Çevir   •   Esc: Menüye dön", 22, new Color(1, 1, 1, 0.45f));
+    }
+
+    void BuildGameScreen()
+    {
+        var screen = UIKit.Rect("OyunEkrani", canvasRt).Fill();
+        gameCg = UIKit.Group(screen);
+
+        // --- üst çubuk ---
+        backButton = UIKit.Btn(screen, "<  Menü", Gray, () => { PlaySound(clickClip, 0.5f); BackToMenu(); }, 28);
+        ((RectTransform)backButton.transform).Place(new Vector2(0, 1), new Vector2(130, -60), new Vector2(200, 66));
+
+        var title = UIKit.Rect("CarkAdi", screen).Place(new Vector2(0.5f, 1), new Vector2(WheelCenter.x, -60), new Vector2(900, 80));
+        gameTitle = UIKit.Txt(title, "", 48, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(20, 48);
+        UIKit.AddOutline(gameTitle, new Color(0.45f, 0.2f, 0f, 0.8f), 2f);
+        UIKit.AddShadow(gameTitle, 5f, 0.5f);
+
+        var remain = UIKit.Rect("Kalan", screen).Place(new Vector2(1, 1), new Vector2(-190, -60), new Vector2(300, 62));
+        UIKit.Img(remain, new Color(0, 0, 0, 0.35f), UIKit.Pill);
+        remainingText = UIKit.Txt(remain, "", 28, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        BuildWheel(screen);
+        BuildSidePanel(screen);
+    }
+
+    void BuildWheel(RectTransform screen)
+    {
+        Vector2 c = WheelCenter;
+
+        var glow = UIKit.Rect("CarkIsik", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * (FrameDisplay + 420));
+        UIKit.Img(glow, new Color(1f, 0.7f, 0.25f, 0.22f), UIKit.Glow);
+
+        var shadow = UIKit.Rect("CarkGolge", screen).Place(new Vector2(0.5f, 0.5f), c + new Vector2(0, -18), Vector2.one * (FrameDisplay + 10));
+        UIKit.Img(shadow, new Color(0, 0, 0, 0.5f), UIKit.Circle);
+
+        wheelRect = UIKit.Rect("Cark", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * WheelDisplay);
         wheelImage = wheelRect.gameObject.AddComponent<RawImage>();
         wheelImage.raycastTarget = false;
+        labelRoot = UIKit.Rect("Etiketler", wheelRect).Fill();
 
-        labelRoot = NewRect("Etiketler", wheelRect);
-        Stretch(labelRoot, Vector2.zero, Vector2.zero);
+        var frame = UIKit.Rect("Cerceve", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * FrameDisplay);
+        var frameRaw = frame.gameObject.AddComponent<RawImage>();
+        frameRaw.texture = WheelRenderer.DrawFrame(512, FrameInner);
+        frameRaw.raycastTarget = false;
 
-        // merkez (tıklanabilir)
-        var hub = NewRect("Merkez", canvasRt);
-        SetRect(hub, Vector2.one * 0.5f, Vector2.one * 0.5f, center, Vector2.one * 130);
-        var hubImg = AddImage(hub, Color.white, circleSprite);
+        // ampuller
+        float bulbR = FrameDisplay / 2f * (1f + FrameInner) / 2f;
+        const int bulbCount = 24;
+        for (int i = 0; i < bulbCount; i++)
+        {
+            float a = i * Mathf.PI * 2f / bulbCount;
+            Vector2 p = c + new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * bulbR;
+            var b = UIKit.Rect("Ampul" + i, screen).Place(new Vector2(0.5f, 0.5f), p, new Vector2(20, 20));
+            bulbs.Add(UIKit.Img(b, BulbOn, UIKit.Orb));
+        }
+
+        var empty = UIKit.Rect("BosCark", screen).Place(new Vector2(0.5f, 0.5f), c + new Vector2(0, 170), new Vector2(460, 90));
+        emptyWheelText = UIKit.Txt(empty, "Sağdaki panelden\nseçenek ekleyin", 30, new Color(1, 1, 1, 0.75f),
+            TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        // gösterge
+        pointerRt = UIKit.Rect("Gosterge", screen);
+        pointerRt.anchorMin = pointerRt.anchorMax = new Vector2(0.5f, 0.5f);
+        pointerRt.pivot = new Vector2(0.5f, 0.75f); // topun etrafında sallanır
+        pointerRt.sizeDelta = new Vector2(76, 96);
+        pointerRt.anchoredPosition = c + new Vector2(0, FrameDisplay / 2f - 2f);
+        var pImg = pointerRt.gameObject.AddComponent<Image>();
+        pImg.sprite = UIKit.MakePointer();
+        pImg.raycastTarget = false;
+        UIKit.AddShadow(pImg, 6f, 0.5f);
+
+        // merkez düğmesi
+        var hub = UIKit.Rect("Merkez", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * 150);
+        var hubImg = UIKit.AddShadow(UIKit.Img(hub, UIKit.Gold, UIKit.Orb, true), 6f, 0.5f);
         hubButton = hub.gameObject.AddComponent<Button>();
         hubButton.targetGraphic = hubImg;
+        var hnav = hubButton.navigation; hnav.mode = Navigation.Mode.None; hubButton.navigation = hnav;
         hubButton.onClick.AddListener(TrySpin);
-        var hubInner = NewRect("Ic", hub);
-        Stretch(hubInner, new Vector2(10, 10), new Vector2(-10, -10));
-        AddImage(hubInner, new Color32(40, 46, 80, 255), circleSprite).raycastTarget = false;
-        var ht = AddText(hubInner, "ÇEVİR", 26, TextAnchor.MiddleCenter, accent);
-        ht.fontStyle = FontStyle.Bold;
+        hub.gameObject.AddComponent<HoverScale>().hoverScale = 1.08f;
+        var hubInner = UIKit.Rect("Ic", hub).Fill(12, 12, 12, 12);
+        UIKit.Img(hubInner, new Color32(44, 26, 84, 255), UIKit.Orb);
+        UIKit.AddShadow(UIKit.Txt(UIKit.Rect("Yazi", hubInner).Fill(), "ÇEVİR", 28, UIKit.Gold,
+            TextAnchor.MiddleCenter, FontStyle.Bold), 2f, 0.6f);
 
-        // gösterge (üstte, aşağı bakan üçgen)
-        var ptr = NewRect("Gosterge", canvasRt);
-        SetRect(ptr, Vector2.one * 0.5f, Vector2.one * 0.5f, center + new Vector2(0, WheelSize / 2f + 6), new Vector2(70, 84));
-        var pImg = ptr.gameObject.AddComponent<Image>();
-        pImg.sprite = MakeTriangleSprite();
-        pImg.raycastTarget = false;
-
-        // çevir butonu
-        spinButton = MakeButton(canvasRt, "ÇEVİR", accent, TrySpin, out spinText);
-        SetRect((RectTransform)spinButton.transform, Vector2.one * 0.5f, Vector2.one * 0.5f,
-            new Vector2(center.x, -480), new Vector2(360, 86));
-        spinText.color = new Color32(30, 30, 40, 255);
-        spinText.fontSize = 40;
-        spinText.fontStyle = FontStyle.Bold;
+        // büyük çevir butonu
+        spinButton = UIKit.Btn(screen, "ÇEVİR", UIKit.Gold, TrySpin, out _, 44, UIKit.Ink);
+        ((RectTransform)spinButton.transform).Place(new Vector2(0.5f, 0.5f), new Vector2(c.x, -475), new Vector2(420, 92));
     }
 
-    void BuildSidePanel()
+    void BuildSidePanel(RectTransform screen)
     {
-        var panel = NewRect("Panel", canvasRt);
-        SetRect(panel, Vector2.one * 0.5f, Vector2.one * 0.5f, new Vector2(530, -20), new Vector2(720, 960));
-        AddImage(panel, panelColor, roundSprite);
+        var outer = UIKit.Rect("Panel", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(545, -50), new Vector2(720, 880));
+        var panel = UIKit.Panel(outer, PanelFill, PanelBorder);
 
-        var head = NewRect("PanelBaslik", panel);
-        SetRect(head, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -50), new Vector2(-60, 60));
-        headerText = AddText(head, "Seçenekler", 38, TextAnchor.MiddleLeft, Color.white);
-        headerText.fontStyle = FontStyle.Bold;
+        var head = UIKit.Rect("PanelBaslik", panel);
+        head.anchorMin = new Vector2(0, 1); head.anchorMax = new Vector2(1, 1);
+        head.pivot = new Vector2(0.5f, 0.5f); head.sizeDelta = new Vector2(-60, 60); head.anchoredPosition = new Vector2(0, -48);
+        headerText = UIKit.Txt(head, "Seçenekler", 36, Color.white, TextAnchor.MiddleLeft, FontStyle.Bold);
 
         // giriş satırı
-        var inRt = NewRect("Giris", panel);
-        SetRect(inRt, new Vector2(0, 1), new Vector2(1, 1), new Vector2(-85, -125), new Vector2(-230, 66));
-        input = MakeInputField(inRt, "Yeni soru / seçenek yaz...");
-        input.onEndEdit.AddListener(_ => { if (EnterPressed()) AddItemFromInput(); });
+        var inRt = UIKit.Rect("Giris", panel);
+        inRt.anchorMin = new Vector2(0, 1); inRt.anchorMax = new Vector2(1, 1);
+        inRt.pivot = new Vector2(0.5f, 0.5f); inRt.sizeDelta = new Vector2(-230, 66); inRt.anchoredPosition = new Vector2(-85, -122);
+        input = UIKit.MakeInput(inRt, "Yeni soru / seçenek yaz...");
+        input.onEndEdit.AddListener(_ => { if (KeyPressed(Key.Enter)) AddItemFromInput(); });
 
-        addButton = MakeButton(panel, "+ Ekle", new Color32(6, 190, 140, 255), AddItemFromInput, out var at);
-        SetRect((RectTransform)addButton.transform, new Vector2(1, 1), new Vector2(1, 1),
-            new Vector2(-105, -125), new Vector2(150, 66));
-        at.fontStyle = FontStyle.Bold;
+        addButton = UIKit.Btn(panel, "+ Ekle", Green, AddItemFromInput, 30);
+        ((RectTransform)addButton.transform).Place(new Vector2(1, 1), new Vector2(-104, -122), new Vector2(150, 66));
 
-        // kaydırılabilir liste
-        var scrollRt = NewRect("Liste", panel);
-        SetRect(scrollRt, new Vector2(0, 0), new Vector2(1, 1), new Vector2(0, -15), Vector2.zero);
-        scrollRt.offsetMin = new Vector2(30, 120);
-        scrollRt.offsetMax = new Vector2(-30, -175);
-        AddImage(scrollRt, new Color(0, 0, 0, 0.18f), roundSprite);
+        // liste
+        var scrollRt = UIKit.Rect("Liste", panel).Fill(28, 118, 28, 172);
+        UIKit.Img(scrollRt, new Color(0, 0, 0, 0.22f), UIKit.Rounded, true);
         var scroll = scrollRt.gameObject.AddComponent<ScrollRect>();
         scroll.horizontal = false;
         scroll.movementType = ScrollRect.MovementType.Clamped;
-        scroll.scrollSensitivity = 35f;
-
-        var viewport = NewRect("Viewport", scrollRt);
-        Stretch(viewport, new Vector2(8, 8), new Vector2(-8, -8));
+        scroll.scrollSensitivity = 40f;
+        var viewport = UIKit.Rect("Viewport", scrollRt).Fill(8, 8, 8, 8);
         viewport.gameObject.AddComponent<RectMask2D>();
-
-        listContent = NewRect("Icerik", viewport);
+        listContent = UIKit.Rect("Icerik", viewport);
         listContent.anchorMin = new Vector2(0, 1);
         listContent.anchorMax = new Vector2(1, 1);
         listContent.pivot = new Vector2(0.5f, 1);
@@ -613,228 +890,152 @@ public class WheelGame : MonoBehaviour
         vlg.childForceExpandHeight = false;
         vlg.childForceExpandWidth = true;
         listContent.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
         scroll.viewport = viewport;
         scroll.content = listContent;
 
-        // alt butonlar
-        restoreButton = MakeButton(panel, "Çıkanları Geri Getir", new Color32(58, 134, 255, 255), RestoreRemoved, out restoreText);
-        SetRect((RectTransform)restoreButton.transform, new Vector2(0, 0), new Vector2(0, 0),
-            new Vector2(30 + 140, 60), new Vector2(280, 70));
+        // alt butonlar (iç genişlik ~654)
+        restoreButton = UIKit.Btn(panel, "Geri Getir", Blue, RestoreRemoved, out restoreText, 26);
+        ((RectTransform)restoreButton.transform).Place(new Vector2(0, 0), new Vector2(28 + 120, 58), new Vector2(240, 70));
 
-        defaultsButton = MakeButton(panel, "Konuları Yükle", new Color32(131, 56, 236, 255), LoadDefaults, out _);
-        SetRect((RectTransform)defaultsButton.transform, new Vector2(0, 0), new Vector2(0, 0),
-            new Vector2(30 + 280 + 10 + 105, 60), new Vector2(210, 70));
+        defaultsButton = UIKit.Btn(panel, "Konuları Yükle", Purple, ResetToDefaults, 26);
+        ((RectTransform)defaultsButton.transform).Place(new Vector2(0, 0), new Vector2(28 + 240 + 12 + 115, 58), new Vector2(230, 70));
 
-        clearButton = MakeButton(panel, "Hepsini Sil", new Color32(200, 55, 75, 255), ClearAll, out _);
-        SetRect((RectTransform)clearButton.transform, new Vector2(1, 0), new Vector2(1, 0),
-            new Vector2(-30 - 75, 60), new Vector2(150, 70));
+        clearButton = UIKit.Btn(panel, "Hepsini Sil", Red, ClearAll, 26);
+        ((RectTransform)clearButton.transform).Place(new Vector2(1, 0), new Vector2(-28 - 74, 58), new Vector2(148, 70));
     }
 
     void BuildResultPanel()
     {
-        var overlay = NewRect("SonucPaneli", canvasRt);
-        Stretch(overlay, Vector2.zero, Vector2.zero);
-        AddImage(overlay, new Color(0, 0, 0, 0.55f), null); // arkadaki tıklamaları engeller
+        var overlay = UIKit.Rect("SonucPaneli", canvasRt).Fill();
+        UIKit.Img(overlay, new Color(0.02f, 0.01f, 0.06f, 0.78f), null, true);
         resultPanel = overlay.gameObject;
 
-        resultCard = NewRect("Kart", overlay);
-        SetRect(resultCard, Vector2.one * 0.5f, Vector2.one * 0.5f, new Vector2(0, 0), new Vector2(1240, 720));
-        AddImage(resultCard, accent, roundSprite);
-        var inner = NewRect("Ic", resultCard);
-        Stretch(inner, new Vector2(8, 8), new Vector2(-8, -8));
-        AddImage(inner, new Color32(30, 36, 64, 255), roundSprite);
+        sunburstRt = UIKit.Rect("Huzme", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1700, 1700));
+        var sb = sunburstRt.gameObject.AddComponent<RawImage>();
+        sb.texture = UIKit.MakeSunburst(512, 14);
+        sb.color = new Color(1f, 0.8f, 0.3f, 0.16f);
+        sb.raycastTarget = false;
 
-        var lbl = NewRect("Etiket", inner);
-        SetRect(lbl, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -55), new Vector2(-40, 60));
-        resultCategory = AddText(lbl, "", 30, TextAnchor.MiddleCenter, accent);
-        resultCategory.fontStyle = FontStyle.Bold;
+        resultCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240, 700));
+        var inner = UIKit.Panel(resultCard, new Color32(34, 24, 70, 255), UIKit.Gold, 5f);
 
-        var ttl = NewRect("Baslik", inner);
-        SetRect(ttl, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -120), new Vector2(-80, 64));
-        resultTitle = AddText(ttl, "", 46, TextAnchor.MiddleCenter, Color.white);
-        resultTitle.fontStyle = FontStyle.Bold;
-        resultTitle.resizeTextForBestFit = true;
-        resultTitle.resizeTextMinSize = 20;
-        resultTitle.resizeTextMaxSize = 46;
+        var chipRt = UIKit.Rect("Kategori", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -62), new Vector2(620, 58));
+        resultChip = UIKit.AddShadow(UIKit.Img(chipRt, UIKit.Gold, UIKit.Pill), 4f, 0.4f);
+        resultChipText = UIKit.Txt(chipRt, "", 26, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(12, 26);
+        UIKit.AddShadow(resultChipText, 2f, 0.5f);
 
-        var res = NewRect("Sonuc", inner);
-        Stretch(res, new Vector2(50, 130), new Vector2(-50, -160));
-        resultText = AddText(res, "", 44, TextAnchor.MiddleCenter, Color.white);
-        resultText.horizontalOverflow = HorizontalWrapMode.Wrap;
-        resultText.verticalOverflow = VerticalWrapMode.Truncate;
-        resultText.resizeTextForBestFit = true;
-        resultText.resizeTextMinSize = 18;
-        resultText.resizeTextMaxSize = 52;
+        var ttl = UIKit.Rect("Baslik", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1120, 70));
+        resultTitle = UIKit.Txt(ttl, "", 50, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(20, 50);
+        UIKit.AddShadow(resultTitle, 3f, 0.5f);
 
-        var cont = MakeButton(inner, "Devam (çarktan kaldır)", new Color32(6, 190, 140, 255),
-            () => OnResultContinue(true), out var ct);
-        SetRect((RectTransform)cont.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0),
-            new Vector2(-150, 70), new Vector2(460, 80));
-        ct.fontStyle = FontStyle.Bold;
+        var res = UIKit.Rect("Sonuc", inner).Fill(60, 140, 60, 195);
+        resultText = UIKit.Txt(res, "", 44, Color.white, TextAnchor.MiddleCenter).BestFit(18, 50);
+        UIKit.AddShadow(resultText, 2f, 0.4f);
 
-        var keep = MakeButton(inner, "Çarkta Kalsın", new Color32(90, 98, 130, 255),
-            () => OnResultContinue(false), out _);
-        SetRect((RectTransform)keep.transform, new Vector2(0.5f, 0), new Vector2(0.5f, 0),
-            new Vector2(240, 70), new Vector2(280, 80));
+        var p = UIKit.Btn(inner, "", Green, () => { if (onResultPrimary != null) onResultPrimary(); }, out resultPrimaryText, 32);
+        ((RectTransform)p.transform).Place(new Vector2(0.5f, 0), new Vector2(-170, 72), new Vector2(560, 88));
+        resultPrimaryImg = (Image)p.targetGraphic;
+
+        var s = UIKit.Btn(inner, "", Gray, () => { if (onResultSecondary != null) onResultSecondary(); }, out resultSecondaryText, 28);
+        ((RectTransform)s.transform).Place(new Vector2(0.5f, 0), new Vector2(300, 72), new Vector2(340, 88));
+        resultSecondaryImg = (Image)s.targetGraphic;
+
+        // konfeti kartın önünde
+        var confRt = UIKit.Rect("Konfeti", overlay).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -60), Vector2.zero);
+        confetti = confRt.gameObject.AddComponent<Confetti>();
 
         resultPanel.SetActive(false);
     }
 
+    void ShowResultCard(string chip, Color chipColor, string title, string body,
+        string primary, Color primaryColor, Action onPrimary,
+        string secondary, Color secondaryColor, Action onSecondary)
+    {
+        resultChip.color = chipColor;
+        resultChipText.text = chip;
+        resultTitle.text = title;
+        resultTitle.gameObject.SetActive(!string.IsNullOrEmpty(title));
+        resultText.text = body;
+        // başlık yoksa metin yukarı doğru genişler
+        resultText.rectTransform.offsetMax = new Vector2(-60, string.IsNullOrEmpty(title) ? -120 : -195);
+        resultPrimaryText.text = primary;
+        resultPrimaryImg.color = primaryColor;
+        resultSecondaryText.text = secondary;
+        resultSecondaryImg.color = secondaryColor;
+        onResultPrimary = onPrimary;
+        onResultSecondary = onSecondary;
+
+        resultPanel.SetActive(true);
+        resultPanel.transform.SetAsLastSibling();
+        StartCoroutine(PopIn(resultCard));
+    }
+
+    void HideResult()
+    {
+        confetti.Clear();
+        resultPanel.SetActive(false);
+    }
+
+    void BuildDialog()
+    {
+        var overlay = UIKit.Rect("Diyalog", canvasRt).Fill();
+        UIKit.Img(overlay, new Color(0.02f, 0.01f, 0.06f, 0.7f), null, true);
+        dialog = overlay.gameObject;
+
+        dialogCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820, 400));
+        var inner = UIKit.Panel(dialogCard, new Color32(34, 24, 70, 255), UIKit.Gold, 4f);
+
+        var t = UIKit.Rect("Baslik", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -58), new Vector2(740, 60));
+        dialogTitle = UIKit.Txt(t, "", 40, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        var m = UIKit.Rect("Mesaj", inner).Fill(50, 130, 50, 100);
+        dialogMsg = UIKit.Txt(m, "", 28, Color.white).BestFit(14, 28);
+
+        var inRt = UIKit.Rect("Giris", inner).Place(new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(680, 72));
+        dialogInput = UIKit.MakeInput(inRt, "Çark adı...", 30);
+        dialogInput.characterLimit = 40;
+        dialogInput.onEndEdit.AddListener(_ => { if (KeyPressed(Key.Enter)) DialogYes(); });
+
+        var yes = UIKit.Btn(inner, "Tamam", Green, DialogYes, out dialogYesText, 30);
+        ((RectTransform)yes.transform).Place(new Vector2(0.5f, 0), new Vector2(-140, 66), new Vector2(260, 80));
+        dialogYesImg = (Image)yes.targetGraphic;
+
+        var no = UIKit.Btn(inner, "Vazgeç", Gray, () => dialog.SetActive(false), 30);
+        ((RectTransform)no.transform).Place(new Vector2(0.5f, 0), new Vector2(140, 66), new Vector2(260, 80));
+
+        dialog.SetActive(false);
+    }
+
+    void ShowDialog(string title, string message, bool withInput, string yesLabel, Color yesColor, Action<string> onYes)
+    {
+        dialogTitle.text = title;
+        dialogMsg.text = message;
+        dialogMsg.gameObject.SetActive(!withInput);
+        dialogInput.gameObject.SetActive(withInput);
+        dialogInput.text = "";
+        dialogWithInput = withInput;
+        dialogYesText.text = yesLabel;
+        dialogYesImg.color = yesColor;
+        dialogAction = onYes;
+        dialog.SetActive(true);
+        dialog.transform.SetAsLastSibling();
+        StartCoroutine(PopIn(dialogCard));
+        if (withInput) dialogInput.ActivateInputField();
+    }
+
+    void DialogYes()
+    {
+        if (!dialog.activeSelf) return;
+        string v = dialogInput.text.Trim();
+        if (dialogWithInput && v.Length == 0) return;
+        dialog.SetActive(false);
+        PlaySound(clickClip, 0.5f);
+        if (dialogAction != null) dialogAction(v);
+    }
+
     // =============================================================
-    //  UI YARDIMCILARI
+    //  SİSTEM
     // =============================================================
-    static RectTransform NewRect(string name, Transform parent)
-    {
-        var go = new GameObject(name, typeof(RectTransform));
-        go.transform.SetParent(parent, false);
-        return (RectTransform)go.transform;
-    }
-
-    static void SetRect(RectTransform rt, Vector2 aMin, Vector2 aMax, Vector2 pos, Vector2 size)
-    {
-        rt.anchorMin = aMin;
-        rt.anchorMax = aMax;
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.anchoredPosition = pos;
-        rt.sizeDelta = size;
-    }
-
-    static void Stretch(RectTransform rt, Vector2 offMin, Vector2 offMax)
-    {
-        rt.anchorMin = Vector2.zero;
-        rt.anchorMax = Vector2.one;
-        rt.pivot = new Vector2(0.5f, 0.5f);
-        rt.offsetMin = offMin;
-        rt.offsetMax = offMax;
-    }
-
-    Image AddImage(RectTransform rt, Color c, Sprite sprite)
-    {
-        var img = rt.gameObject.AddComponent<Image>();
-        img.color = c;
-        if (sprite != null)
-        {
-            img.sprite = sprite;
-            img.type = sprite == roundSprite ? Image.Type.Sliced : Image.Type.Simple;
-        }
-        return img;
-    }
-
-    Text AddText(RectTransform rt, string s, int size, TextAnchor anchor, Color c)
-    {
-        var t = rt.gameObject.AddComponent<Text>();
-        t.font = font;
-        t.text = s;
-        t.fontSize = size;
-        t.alignment = anchor;
-        t.color = c;
-        t.raycastTarget = false;
-        t.supportRichText = false;
-        return t;
-    }
-
-    Button MakeButton(Transform parent, string label, Color color, UnityAction onClick, out Text labelText)
-    {
-        var rt = NewRect("Buton_" + label, parent);
-        var img = AddImage(rt, color, roundSprite);
-        var b = rt.gameObject.AddComponent<Button>();
-        b.targetGraphic = img;
-        var cb = b.colors;
-        cb.highlightedColor = new Color(1.1f, 1.1f, 1.1f, 1f);
-        cb.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
-        cb.disabledColor = new Color(0.5f, 0.5f, 0.5f, 0.5f);
-        b.colors = cb;
-        b.onClick.AddListener(onClick);
-
-        var trt = NewRect("Yazi", rt);
-        Stretch(trt, new Vector2(8, 4), new Vector2(-8, -4));
-        labelText = AddText(trt, label, 28, TextAnchor.MiddleCenter, Color.white);
-        labelText.resizeTextForBestFit = true;
-        labelText.resizeTextMinSize = 12;
-        labelText.resizeTextMaxSize = 30;
-        return b;
-    }
-
-    InputField MakeInputField(RectTransform rt, string placeholder)
-    {
-        rt.gameObject.SetActive(false);
-        var img = AddImage(rt, Color.white, roundSprite);
-
-        var textRt = NewRect("Text", rt);
-        Stretch(textRt, new Vector2(18, 6), new Vector2(-18, -6));
-        var t = AddText(textRt, "", 28, TextAnchor.MiddleLeft, new Color32(25, 25, 35, 255));
-
-        var phRt = NewRect("Placeholder", rt);
-        Stretch(phRt, new Vector2(18, 6), new Vector2(-18, -6));
-        var ph = AddText(phRt, placeholder, 26, TextAnchor.MiddleLeft, new Color(0.4f, 0.4f, 0.45f, 0.8f));
-        ph.fontStyle = FontStyle.Italic;
-
-        var f = rt.gameObject.AddComponent<InputField>();
-        f.textComponent = t;
-        f.placeholder = ph;
-        f.targetGraphic = img;
-        f.characterLimit = 80;
-        f.lineType = InputField.LineType.SingleLine;
-        rt.gameObject.SetActive(true);
-        return f;
-    }
-
-    void LoadFont()
-    {
-        try { font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); } catch { font = null; }
-        if (font == null)
-            try { font = Resources.GetBuiltinResource<Font>("Arial.ttf"); } catch { font = null; }
-        if (font == null)
-            font = Font.CreateDynamicFontFromOSFont(new[] { "Arial", "Segoe UI", "Helvetica", "DejaVu Sans" }, 32);
-    }
-
-    static Sprite MakeRoundedSprite(int size, int radius)
-    {
-        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
-        {
-            wrapMode = TextureWrapMode.Clamp,
-            filterMode = FilterMode.Bilinear
-        };
-        var px = new Color32[size * size];
-        for (int y = 0; y < size; y++)
-            for (int x = 0; x < size; x++)
-            {
-                float fx = x + 0.5f, fy = y + 0.5f;
-                float cx = Mathf.Clamp(fx, radius, size - radius);
-                float cy = Mathf.Clamp(fy, radius, size - radius);
-                float d = Vector2.Distance(new Vector2(fx, fy), new Vector2(cx, cy));
-                byte a = (byte)(Mathf.Clamp01(radius - d + 0.5f) * 255);
-                px[y * size + x] = new Color32(255, 255, 255, a);
-            }
-        tex.SetPixels32(px);
-        tex.Apply();
-        return Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f, 0,
-            SpriteMeshType.FullRect, new Vector4(radius, radius, radius, radius));
-    }
-
-    static Sprite MakeTriangleSprite()
-    {
-        int w = 70, h = 84;
-        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear };
-        var px = new Color32[w * h];
-        Color fill = new Color32(235, 50, 70, 255);
-        Color edge = Color.white;
-        float cx = (w - 1) / 2f;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-            {
-                float half = (y / (float)(h - 1)) * (w / 2f); // tepe aşağıda
-                float inside = half - Mathf.Abs(x - cx);
-                Color c = inside > 5f ? fill : edge;
-                c.a = Mathf.Clamp01(inside + 0.5f);
-                px[y * w + x] = c;
-            }
-        tex.SetPixels32(px);
-        tex.Apply();
-        return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f));
-    }
-
     void EnsureCameraAndEventSystem()
     {
         if (Camera.main == null && FindAny<Camera>() == null)
@@ -843,7 +1044,7 @@ public class WheelGame : MonoBehaviour
             cam.tag = "MainCamera";
             cam.orthographic = true;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = bgColor;
+            cam.backgroundColor = BgBottom;
         }
 
         if (FindAny<EventSystem>() == null)
@@ -857,67 +1058,66 @@ public class WheelGame : MonoBehaviour
         }
     }
 
-    // ---------- Giriş (eski ve yeni Input System uyumlu) ----------
-    static bool EnterPressed()
+    enum Key { Enter, Space, Escape }
+
+    /// Eski Input Manager ve yeni Input System ile uyumlu tuş kontrolü.
+    static bool KeyPressed(Key k)
     {
 #if ENABLE_INPUT_SYSTEM
         var kb = UnityEngine.InputSystem.Keyboard.current;
-        if (kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) return true;
+        if (kb != null)
+        {
+            if (k == Key.Enter && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) return true;
+            if (k == Key.Space && kb.spaceKey.wasPressedThisFrame) return true;
+            if (k == Key.Escape && kb.escapeKey.wasPressedThisFrame) return true;
+        }
 #endif
 #if ENABLE_LEGACY_INPUT_MANAGER
-        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter)) return true;
+        if (k == Key.Enter && (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))) return true;
+        if (k == Key.Space && Input.GetKeyDown(KeyCode.Space)) return true;
+        if (k == Key.Escape && Input.GetKeyDown(KeyCode.Escape)) return true;
 #endif
         return false;
     }
 
-    static bool SpacePressed()
-    {
-#if ENABLE_INPUT_SYSTEM
-        var kb = UnityEngine.InputSystem.Keyboard.current;
-        if (kb != null && kb.spaceKey.wasPressedThisFrame) return true;
-#endif
-#if ENABLE_LEGACY_INPUT_MANAGER
-        if (Input.GetKeyDown(KeyCode.Space)) return true;
-#endif
-        return false;
-    }
-
-    // ---------- Ses (prosedürel, dosya gerekmez) ----------
+    // ---------- Ses (prosedürel) ----------
     void SetupAudio()
     {
         audioSrc = gameObject.AddComponent<AudioSource>();
         audioSrc.playOnAwake = false;
         const int rate = 44100;
 
-        int tn = (int)(rate * 0.035f);
-        var td = new float[tn];
-        for (int i = 0; i < tn; i++)
-        {
-            float t = i / (float)rate;
-            td[i] = Mathf.Sin(2 * Mathf.PI * 1800 * t) * Mathf.Exp(-t * 120f);
-        }
-        tickClip = AudioClip.Create("tik", tn, 1, rate, false);
-        tickClip.SetData(td, 0);
+        tickClip = MakeClip("tik", rate, 0.035f, t => Mathf.Sin(2 * Mathf.PI * 1800 * t) * Mathf.Exp(-t * 120f));
+        clickClip = MakeClip("tik2", rate, 0.06f, t => 0.6f * Mathf.Sin(2 * Mathf.PI * 900 * t) * Mathf.Exp(-t * 60f));
 
         float[] notes = { 523.25f, 659.25f, 783.99f, 1046.5f };
-        float noteLen = 0.12f;
-        int wn = (int)(rate * (noteLen * notes.Length + 0.3f));
-        var wd = new float[wn];
-        for (int n = 0; n < notes.Length; n++)
+        const float noteLen = 0.11f;
+        winClip = MakeClip("kazan", rate, noteLen * notes.Length + 0.5f, t =>
         {
-            int startS = (int)(n * noteLen * rate);
-            for (int i = startS; i < wn; i++)
+            float v = 0f;
+            for (int n = 0; n < notes.Length; n++)
             {
-                float t = (i - startS) / (float)rate;
-                wd[i] += 0.3f * Mathf.Sin(2 * Mathf.PI * notes[n] * t) * Mathf.Exp(-t * 6f);
+                float tt = t - n * noteLen;
+                if (tt < 0) break;
+                v += 0.28f * (Mathf.Sin(2 * Mathf.PI * notes[n] * tt) + 0.3f * Mathf.Sin(4 * Mathf.PI * notes[n] * tt))
+                     * Mathf.Exp(-tt * 5f);
             }
-        }
-        winClip = AudioClip.Create("kazan", wn, 1, rate, false);
-        winClip.SetData(wd, 0);
+            return v;
+        });
+    }
+
+    static AudioClip MakeClip(string name, int rate, float seconds, Func<float, float> f)
+    {
+        int n = (int)(rate * seconds);
+        var data = new float[n];
+        for (int i = 0; i < n; i++) data[i] = Mathf.Clamp(f(i / (float)rate), -1f, 1f);
+        var clip = AudioClip.Create(name, n, 1, rate, false);
+        clip.SetData(data, 0);
+        return clip;
     }
 
     void PlaySound(AudioClip clip, float vol)
     {
-        if (playSounds && clip != null) audioSrc.PlayOneShot(clip, vol);
+        if (playSounds && clip != null && audioSrc != null) audioSrc.PlayOneShot(clip, vol);
     }
 }
