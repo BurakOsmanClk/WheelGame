@@ -13,6 +13,11 @@ Kurulum gerektirmeyen tek scriptlik çark projesi. Play'e basınca çark, liste,
 
 > Sahneye bir şey eklemeniz gerekmez. İsterseniz boş bir GameObject'e `WheelGame` bileşenini ekleyip varsayılan seçenekleri ve dönüş süresini Inspector'dan değiştirebilirsiniz.
 
+## İçerik
+Çark, *Tartışma ve Zihin Fırtınası* belgesindeki **53 tartışma konusuyla** (8 kategori) açılır. Konular `Assets/CarkOyunu/Scripts/DefaultTopics.cs` dosyasındadır, buradan düzenlenebilir.
+- Çarkta 12'den fazla seçenek varsa dilimlerde **numara** gösterilir, numaralar sağdaki listeyle eşleşir (Inspector'da `showTextOnWheelUpTo` ile değiştirilebilir).
+- Sonuç kartında kategori, başlık (tarihsel olaylarda) ve sorunun tamamı yazar.
+
 ## Kullanım
 - **Ekleme:** Sağdaki kutuya soruyu ya da seçeneği yazıp **+ Ekle**'ye basın veya Enter'a basın.
 - **Silme:** Listedeki satırın yanındaki **X** butonu.
@@ -21,6 +26,7 @@ Kurulum gerektirmeyen tek scriptlik çark projesi. Play'e basınca çark, liste,
 - **Devam (çarktan kaldır):** Seçenek çarktan çıkar ve kalanlarla devam edersiniz.
 - **Çarkta Kalsın:** Seçenek çıkarılmadan devam edilir.
 - **Çıkanları Geri Getir:** Çarktan çıkmış seçenekleri geri ekler.
+- **Konuları Yükle:** Çarkı 53 tartışma konusuyla baştan doldurur.
 - **Hepsini Sil:** Tüm seçenekleri temizler.
 - Seçenekler otomatik kaydedilir (PlayerPrefs), oyunu kapatıp açınca da durur.
 

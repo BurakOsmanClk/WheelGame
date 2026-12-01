@@ -33,12 +33,11 @@ public class WheelGame : MonoBehaviour
     }
 
     // ---------- Inspector ayarları ----------
-    [Header("Varsayılan seçenekler (ilk açılışta)")]
-    public List<string> defaultItems = new List<string>
-    {
-        "Matematik", "Tarih", "Coğrafya", "Fen Bilimleri",
-        "Edebiyat", "İngilizce", "Spor", "Müzik"
-    };
+    // Varsayılan içerik: DefaultTopics.cs (tartışma konuları)
+
+    [Header("Çark etiketleri")]
+    [Tooltip("Seçenek sayısı bu değerden fazlaysa çarkta metin yerine numara gösterilir.")]
+    public int showTextOnWheelUpTo = 12;
 
     [Header("Dönüş ayarları")]
     public float spinDuration = 4.5f;
@@ -57,16 +56,22 @@ public class WheelGame : MonoBehaviour
 
     const int TexSize = 512;
     const float WheelSize = 760f;
-    const string PrefsItems = "CarkOyunu_Items";
-    const string PrefsRemoved = "CarkOyunu_Removed";
+    const string PrefsData = "CarkOyunu_Data_v2";
+
+    [System.Serializable]
+    class SaveData
+    {
+        public List<WheelItem> items = new List<WheelItem>();
+        public List<WheelItem> removed = new List<WheelItem>();
+    }
 
     readonly Color bgColor = new Color32(22, 27, 48, 255);
     readonly Color panelColor = new Color32(36, 43, 74, 255);
     readonly Color accent = new Color32(255, 196, 0, 255);
 
     // ---------- Durum ----------
-    readonly List<string> items = new List<string>();
-    readonly List<string> removed = new List<string>();
+    List<WheelItem> items = new List<WheelItem>();
+    List<WheelItem> removed = new List<WheelItem>();
     bool spinning;
     int pendingResult = -1;
 
@@ -77,8 +82,8 @@ public class WheelGame : MonoBehaviour
     RawImage wheelImage;
     Texture2D wheelTex;
     InputField input;
-    Button spinButton, addButton, restoreButton, clearButton, hubButton;
-    Text headerText, restoreText, spinText, resultText;
+    Button spinButton, addButton, restoreButton, clearButton, hubButton, defaultsButton;
+    Text headerText, restoreText, spinText, resultText, resultCategory, resultTitle;
     GameObject resultPanel;
     readonly List<Button> rowButtons = new List<Button>();
     readonly List<Text> segmentLabels = new List<Text>();
@@ -118,28 +123,40 @@ public class WheelGame : MonoBehaviour
     // =============================================================
     void LoadItems()
     {
-        items.Clear();
-        removed.Clear();
-        if (PlayerPrefs.HasKey(PrefsItems))
+        items = new List<WheelItem>();
+        removed = new List<WheelItem>();
+        string json = PlayerPrefs.GetString(PrefsData, "");
+        if (!string.IsNullOrEmpty(json))
         {
-            AddSplit(items, PlayerPrefs.GetString(PrefsItems));
-            AddSplit(removed, PlayerPrefs.GetString(PrefsRemoved, ""));
+            try
+            {
+                var data = JsonUtility.FromJson<SaveData>(json);
+                if (data != null)
+                {
+                    if (data.items != null) items = data.items;
+                    if (data.removed != null) removed = data.removed;
+                    return;
+                }
+            }
+            catch { /* bozuk kayıt: varsayılana dön */ }
         }
-        else items.AddRange(defaultItems);
-    }
-
-    static void AddSplit(List<string> list, string s)
-    {
-        if (string.IsNullOrEmpty(s)) return;
-        foreach (var p in s.Split('\n'))
-            if (!string.IsNullOrWhiteSpace(p)) list.Add(p);
+        items.AddRange(DefaultTopics.All);
     }
 
     void Save()
     {
-        PlayerPrefs.SetString(PrefsItems, string.Join("\n", items));
-        PlayerPrefs.SetString(PrefsRemoved, string.Join("\n", removed));
+        var data = new SaveData { items = items, removed = removed };
+        PlayerPrefs.SetString(PrefsData, JsonUtility.ToJson(data));
         PlayerPrefs.Save();
+    }
+
+    void LoadDefaults()
+    {
+        if (spinning) return;
+        items = new List<WheelItem>(DefaultTopics.All);
+        removed = new List<WheelItem>();
+        Save();
+        RefreshAll();
     }
 
     void AddItemFromInput()
@@ -147,7 +164,7 @@ public class WheelGame : MonoBehaviour
         if (spinning) return;
         string t = input.text.Trim().Replace("\n", " ");
         if (t.Length == 0) return;
-        items.Add(t);
+        items.Add(new WheelItem("Eklenen", "", t));
         input.text = "";
         Save();
         RefreshAll();
@@ -231,7 +248,10 @@ public class WheelGame : MonoBehaviour
         DrawWheel(result);
 
         // Sonuç kartı
-        resultText.text = items[result];
+        var it = items[result];
+        resultCategory.text = "★  " + (string.IsNullOrEmpty(it.category) ? "ÇARKTAN ÇIKAN" : it.category) + "  ★";
+        resultTitle.text = it.title ?? "";
+        resultText.text = it.text;
         resultPanel.SetActive(true);
         resultPanel.transform.SetAsLastSibling();
         StartCoroutine(PopIn(resultCard));
@@ -296,6 +316,7 @@ public class WheelGame : MonoBehaviour
         input.interactable = on;
         restoreButton.interactable = on && removed.Count > 0;
         clearButton.interactable = on && (items.Count > 0 || removed.Count > 0);
+        defaultsButton.interactable = on;
         foreach (var b in rowButtons) if (b) b.interactable = on;
     }
 
@@ -412,9 +433,11 @@ public class WheelGame : MonoBehaviour
             rt.sizeDelta = new Vector2(width, height);
             rt.anchoredPosition = new Vector2(Mathf.Sin(rad), Mathf.Cos(rad)) * r0;
             rt.localEulerAngles = new Vector3(0, 0, 90f - mid);
-            t.text = items[i];
-            t.resizeTextMaxSize = maxSize;
-            t.fontSize = maxSize;
+            bool numbers = n > showTextOnWheelUpTo;
+            t.text = numbers ? (i + 1).ToString() : items[i].Label;
+            int size = numbers ? Mathf.Clamp(Mathf.RoundToInt(height * 0.8f), 12, 40) : maxSize;
+            t.resizeTextMaxSize = size;
+            t.fontSize = size;
             t.color = (highlight < 0 || highlight == i) ? Color.white : new Color(1, 1, 1, 0.3f);
         }
     }
@@ -440,7 +463,7 @@ public class WheelGame : MonoBehaviour
             var row = NewRect("Satir" + i, listContent);
             var img = AddImage(row, new Color(1, 1, 1, 0.07f), roundSprite);
             img.raycastTarget = false;
-            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 62;
+            row.gameObject.AddComponent<LayoutElement>().preferredHeight = 78;
 
             var dot = NewRect("Renk", row);
             SetRect(dot, new Vector2(0, 0.5f), new Vector2(0, 0.5f), new Vector2(26, 0), new Vector2(22, 22));
@@ -448,10 +471,12 @@ public class WheelGame : MonoBehaviour
 
             var txtRt = NewRect("Yazi", row);
             Stretch(txtRt, new Vector2(50, 4), new Vector2(-80, -4));
-            var t = AddText(txtRt, (i + 1) + ".  " + items[i], 26, TextAnchor.MiddleLeft, Color.white);
+            var t = AddText(txtRt, (i + 1) + ".  " + items[i].Label, 24, TextAnchor.MiddleLeft, Color.white);
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Truncate;
             t.resizeTextForBestFit = true;
-            t.resizeTextMinSize = 12;
-            t.resizeTextMaxSize = 26;
+            t.resizeTextMinSize = 14;
+            t.resizeTextMaxSize = 24;
 
             var del = MakeButton(row, "X", new Color32(220, 60, 80, 255), () => RemoveItemAt(index), out _);
             var drt = (RectTransform)del.transform;
@@ -595,11 +620,15 @@ public class WheelGame : MonoBehaviour
         // alt butonlar
         restoreButton = MakeButton(panel, "Çıkanları Geri Getir", new Color32(58, 134, 255, 255), RestoreRemoved, out restoreText);
         SetRect((RectTransform)restoreButton.transform, new Vector2(0, 0), new Vector2(0, 0),
-            new Vector2(30 + 205, 60), new Vector2(410, 70));
+            new Vector2(30 + 140, 60), new Vector2(280, 70));
+
+        defaultsButton = MakeButton(panel, "Konuları Yükle", new Color32(131, 56, 236, 255), LoadDefaults, out _);
+        SetRect((RectTransform)defaultsButton.transform, new Vector2(0, 0), new Vector2(0, 0),
+            new Vector2(30 + 280 + 10 + 105, 60), new Vector2(210, 70));
 
         clearButton = MakeButton(panel, "Hepsini Sil", new Color32(200, 55, 75, 255), ClearAll, out _);
         SetRect((RectTransform)clearButton.transform, new Vector2(1, 0), new Vector2(1, 0),
-            new Vector2(-30 - 115, 60), new Vector2(230, 70));
+            new Vector2(-30 - 75, 60), new Vector2(150, 70));
     }
 
     void BuildResultPanel()
@@ -610,7 +639,7 @@ public class WheelGame : MonoBehaviour
         resultPanel = overlay.gameObject;
 
         resultCard = NewRect("Kart", overlay);
-        SetRect(resultCard, Vector2.one * 0.5f, Vector2.one * 0.5f, new Vector2(0, 0), new Vector2(980, 460));
+        SetRect(resultCard, Vector2.one * 0.5f, Vector2.one * 0.5f, new Vector2(0, 0), new Vector2(1240, 720));
         AddImage(resultCard, accent, roundSprite);
         var inner = NewRect("Ic", resultCard);
         Stretch(inner, new Vector2(8, 8), new Vector2(-8, -8));
@@ -618,15 +647,25 @@ public class WheelGame : MonoBehaviour
 
         var lbl = NewRect("Etiket", inner);
         SetRect(lbl, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -55), new Vector2(-40, 60));
-        AddText(lbl, "★  ÇARKTAN ÇIKAN  ★", 34, TextAnchor.MiddleCenter, accent).fontStyle = FontStyle.Bold;
+        resultCategory = AddText(lbl, "", 30, TextAnchor.MiddleCenter, accent);
+        resultCategory.fontStyle = FontStyle.Bold;
+
+        var ttl = NewRect("Baslik", inner);
+        SetRect(ttl, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -120), new Vector2(-80, 64));
+        resultTitle = AddText(ttl, "", 46, TextAnchor.MiddleCenter, Color.white);
+        resultTitle.fontStyle = FontStyle.Bold;
+        resultTitle.resizeTextForBestFit = true;
+        resultTitle.resizeTextMinSize = 20;
+        resultTitle.resizeTextMaxSize = 46;
 
         var res = NewRect("Sonuc", inner);
-        SetRect(res, new Vector2(0, 0.5f), new Vector2(1, 0.5f), new Vector2(0, 30), new Vector2(-80, 200));
-        resultText = AddText(res, "", 72, TextAnchor.MiddleCenter, Color.white);
-        resultText.fontStyle = FontStyle.Bold;
+        Stretch(res, new Vector2(50, 130), new Vector2(-50, -160));
+        resultText = AddText(res, "", 44, TextAnchor.MiddleCenter, Color.white);
+        resultText.horizontalOverflow = HorizontalWrapMode.Wrap;
+        resultText.verticalOverflow = VerticalWrapMode.Truncate;
         resultText.resizeTextForBestFit = true;
-        resultText.resizeTextMinSize = 20;
-        resultText.resizeTextMaxSize = 80;
+        resultText.resizeTextMinSize = 18;
+        resultText.resizeTextMaxSize = 52;
 
         var cont = MakeButton(inner, "Devam (çarktan kaldır)", new Color32(6, 190, 140, 255),
             () => OnResultContinue(true), out var ct);
