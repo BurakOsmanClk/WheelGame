@@ -37,10 +37,13 @@ public static class WheelRenderer
     }
 
     /// Dilimler. highlight >= 0 ise o dilim parlar, diğerleri kararır.
+    static Color32[] buffer; // her çizimde yeni dizi açmamak için (mobilde GC takılmasını önler)
+
     public static void Draw(Texture2D tex, int n, int highlight, int colorOffset = 0)
     {
         int size = tex.width;
-        var px = new Color32[size * size];
+        if (buffer == null || buffer.Length != size * size) buffer = new Color32[size * size];
+        var px = buffer;
         float c = (size - 1) / 2f;
         float R = c;
         float seg = n > 0 ? 360f / n : 360f;

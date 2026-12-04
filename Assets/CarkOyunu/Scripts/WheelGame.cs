@@ -44,8 +44,10 @@ public class WheelGame : MonoBehaviour
     [Tooltip("Seçenek sayısı bu değerden fazlaysa çarkta metin yerine numara gösterilir.")]
     public int showTextOnWheelUpTo = 12;
 
-    [Header("Ses")]
+    [Header("Ses / Titreşim")]
     public bool playSounds = true;
+    [Tooltip("Mobilde konu çıkınca telefon titresin.")]
+    public bool vibrate = true;
 
     // ---------- Tema ----------
     static readonly Color BgTop = new Color32(52, 22, 92, 255);
@@ -60,11 +62,21 @@ public class WheelGame : MonoBehaviour
     static readonly Color BulbOn = new Color32(255, 247, 200, 255);
     static readonly Color BulbOff = new Color32(150, 90, 20, 255);
 
-    const float WheelDisplay = 680f;
-    const float FrameDisplay = 770f;
     const float FrameInner = 0.875f;
     const int WheelTexSize = 512;
-    static readonly Vector2 WheelCenter = new Vector2(-400, -25);
+
+    // Ekran yönüne göre değişen ölçüler (dikey: telefon, yatay: tablet/PC)
+    bool portrait;
+    float frameDisplay = 770f;
+    float wheelDisplay = 680f;
+
+    static bool IsPortraitScreen() { return Screen.height > Screen.width; }
+
+    void ApplyLayoutSizes()
+    {
+        frameDisplay = portrait ? 860f : 770f;
+        wheelDisplay = frameDisplay * 0.883f;
+    }
 
     // ---------- Durum ----------
     WheelLibrary lib;
@@ -75,7 +87,7 @@ public class WheelGame : MonoBehaviour
     float bulbTimer, pointerKick;
 
     // ---------- Genel UI ----------
-    RectTransform canvasRt;
+    RectTransform canvasRt, safeRoot;
     CanvasGroup menuCg, gameCg;
 
     // Menü
@@ -118,6 +130,20 @@ public class WheelGame : MonoBehaviour
     // =============================================================
     void Start()
     {
+        // Mobil: akıcı animasyon, ekran kararmasın, dönebilen ekran
+        Application.targetFrameRate = 60;
+        Screen.sleepTimeout = SleepTimeout.NeverSleep;
+        if (Application.isMobilePlatform)
+        {
+            Screen.autorotateToPortrait = true;
+            Screen.autorotateToPortraitUpsideDown = false;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = true;
+            Screen.orientation = ScreenOrientation.AutoRotation;
+        }
+        portrait = IsPortraitScreen();
+        ApplyLayoutSizes();
+
         UIKit.Init();
         lib = WheelLibrary.Load();
         wheelTex = WheelRenderer.NewTexture(WheelTexSize);
@@ -137,6 +163,13 @@ public class WheelGame : MonoBehaviour
         if (menuCg == null) return; // arayüz henüz kurulmadı
         float dt = Time.unscaledDeltaTime;
         bool overlayOpen = resultPanel.activeSelf || dialog.activeSelf;
+
+        // Telefon döndürülünce arayüzü yeni yöne göre yeniden kur
+        if (IsPortraitScreen() != portrait && !spinning && !overlayOpen && !input.isFocused)
+        {
+            RebuildForOrientation();
+            return;
+        }
         bool inGame = gameCg.gameObject.activeSelf && gameCg.interactable;
 
         // Menüdeki dekoratif çark yavaşça döner
@@ -162,10 +195,14 @@ public class WheelGame : MonoBehaviour
 
         // Klavye
         bool typing = input.isFocused || dialogInput.isFocused;
+        // Esc / Android geri tuşu
         if (KeyPressed(Key.Escape))
         {
             if (dialog.activeSelf) dialog.SetActive(false);
-            else if (inGame && !spinning && !resultPanel.activeSelf) BackToMenu();
+            else if (resultPanel.activeSelf || spinning) { }
+            else if (inGame) BackToMenu();
+            else if (Application.platform == RuntimePlatform.Android)
+                ShowDialog("Çıkış", "Oyundan çıkmak istiyor musun?", false, "Çık", Red, _ => Application.Quit());
         }
         if (inGame && !overlayOpen && !typing && !spinning && KeyPressed(Key.Space))
             TrySpin();
@@ -198,6 +235,37 @@ public class WheelGame : MonoBehaviour
         if (gameFade != null) StopCoroutine(gameFade);
         menuFade = StartCoroutine(Fade(menuCg, !game));
         gameFade = StartCoroutine(Fade(gameCg, game));
+    }
+
+    /// Ekran yönü değişince tüm arayüzü yeni yerleşimle yeniden kurar; açık çark ve dönüş açısı korunur.
+    void RebuildForOrientation()
+    {
+        bool wasInGame = gameCg.gameObject.activeSelf && gameCg.interactable && current != null;
+        float rotation = wheelRect != null ? wheelRect.localEulerAngles.z : 0f;
+        if (menuFade != null) StopCoroutine(menuFade);
+        if (gameFade != null) StopCoroutine(gameFade);
+        menuFade = gameFade = null;
+
+        Destroy(canvasRt.gameObject);
+        bulbs.Clear();
+        segmentLabels.Clear();
+        rowButtons.Clear();
+
+        portrait = IsPortraitScreen();
+        ApplyLayoutSizes();
+        BuildUI();
+        RebuildMenu();
+
+        menuCg.gameObject.SetActive(!wasInGame);
+        menuCg.alpha = 1f;
+        gameCg.gameObject.SetActive(wasInGame);
+        gameCg.alpha = 1f;
+        gameCg.interactable = gameCg.blocksRaycasts = wasInGame;
+        if (wasInGame)
+        {
+            RefreshGame();
+            wheelRect.localEulerAngles = new Vector3(0, 0, rotation);
+        }
     }
 
     IEnumerator Fade(CanvasGroup cg, bool show)
@@ -355,6 +423,9 @@ public class WheelGame : MonoBehaviour
         pendingResult = result;
         bulbMode = 2;
         PlaySound(winClip, 0.6f);
+#if UNITY_ANDROID || UNITY_IOS
+        if (vibrate) Handheld.Vibrate();
+#endif
 
         // seçilen dilim yanıp söner
         for (int i = 0; i < 6; i++)
@@ -481,7 +552,7 @@ public class WheelGame : MonoBehaviour
         if (n == 0) return;
 
         float seg = 360f / n;
-        float radius = WheelDisplay / 2f;
+        float radius = wheelDisplay / 2f;
         bool numbers = n > showTextOnWheelUpTo;
         float r0 = numbers ? radius * 0.8f : radius * 0.58f;
         float arc = 2f * Mathf.PI * r0 / n;
@@ -674,8 +745,9 @@ public class WheelGame : MonoBehaviour
         canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         var scaler = canvasGo.AddComponent<CanvasScaler>();
         scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
+        // Expand: her en-boy oranında (telefon, tablet, PC) tüm içerik ekrana sığar
+        scaler.referenceResolution = portrait ? new Vector2(1080, 1920) : new Vector2(1920, 1080);
+        scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand;
         canvasGo.AddComponent<GraphicRaycaster>();
         canvasRt = (RectTransform)canvasGo.transform;
 
@@ -685,13 +757,19 @@ public class WheelGame : MonoBehaviour
         bgRaw.texture = UIKit.MakeVerticalGradient(BgTop, BgBottom);
         bgRaw.raycastTarget = false;
 
-        var glowA = UIKit.Rect("IsikA", canvasRt).Place(new Vector2(0.5f, 0.5f), new Vector2(-520, 260), new Vector2(1300, 1300));
+        var glowA = UIKit.Rect("IsikA", canvasRt).Place(new Vector2(0.5f, 0.5f),
+            portrait ? new Vector2(-260, 560) : new Vector2(-520, 260), new Vector2(1300, 1300));
         UIKit.Img(glowA, new Color(0.65f, 0.25f, 1f, 0.22f), UIKit.Glow);
-        var glowB = UIKit.Rect("IsikB", canvasRt).Place(new Vector2(0.5f, 0.5f), new Vector2(620, -320), new Vector2(1200, 1200));
+        var glowB = UIKit.Rect("IsikB", canvasRt).Place(new Vector2(0.5f, 0.5f),
+            portrait ? new Vector2(300, -620) : new Vector2(620, -320), new Vector2(1200, 1200));
         UIKit.Img(glowB, new Color(1f, 0.3f, 0.5f, 0.14f), UIKit.Glow);
 
         var particles = UIKit.Rect("Parcaciklar", canvasRt).Fill();
         particles.gameObject.AddComponent<FloatingParticles>();
+
+        // Ekranlar çentik / alt çubuk dışındaki güvenli alanda durur
+        safeRoot = UIKit.Rect("GuvenliAlan", canvasRt).Fill();
+        safeRoot.gameObject.AddComponent<SafeArea>();
 
         BuildMenuScreen();
         BuildGameScreen();
@@ -701,11 +779,12 @@ public class WheelGame : MonoBehaviour
 
     void BuildMenuScreen()
     {
-        var screen = UIKit.Rect("MenuEkrani", canvasRt).Fill();
+        var screen = UIKit.Rect("MenuEkrani", safeRoot).Fill();
         menuCg = UIKit.Group(screen);
 
         // dekoratif dev çark
-        menuWheelRt = UIKit.Rect("DekorCark", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -60), new Vector2(1500, 1500));
+        menuWheelRt = UIKit.Rect("DekorCark", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -60),
+            Vector2.one * (portrait ? 1900f : 1500f));
         var deco = menuWheelRt.gameObject.AddComponent<RawImage>();
         var decoTex = WheelRenderer.NewTexture(512);
         WheelRenderer.Draw(decoTex, 16, -1);
@@ -730,7 +809,8 @@ public class WheelGame : MonoBehaviour
         UIKit.Txt(choose, "Bir çark seç", 26, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
 
         // kart ızgarası (kaydırılabilir)
-        var scrollRt = UIKit.Rect("KartListesi", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(0, -95), new Vector2(1680, 690));
+        var scrollRt = portrait ? UIKit.Rect("KartListesi", screen).Fill(20, 20, 20, 300)
+                                : UIKit.Rect("KartListesi", screen).Fill(60, 80, 60, 300);
         UIKit.Img(scrollRt, new Color(0, 0, 0, 0), null, true); // boş alanda da kaydırılabilsin
         var scroll = scrollRt.gameObject.AddComponent<ScrollRect>();
         scroll.horizontal = false;
@@ -747,35 +827,45 @@ public class WheelGame : MonoBehaviour
         cardGrid.anchoredPosition = Vector2.zero;
         cardGrid.sizeDelta = Vector2.zero;
         var grid = cardGrid.gameObject.AddComponent<GridLayoutGroup>();
-        grid.cellSize = new Vector2(390, 205);
+        grid.cellSize = portrait ? new Vector2(490, 220) : new Vector2(390, 205);
         grid.spacing = new Vector2(26, 26);
         grid.padding = new RectOffset(12, 12, 14, 24);
         grid.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
-        grid.constraintCount = 4;
+        grid.constraintCount = portrait ? 2 : 4;
         grid.childAlignment = TextAnchor.UpperCenter;
         cardGrid.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
         scroll.viewport = viewport;
         scroll.content = cardGrid;
 
-        var foot = UIKit.Rect("Ipucu", screen).Place(new Vector2(0.5f, 0), new Vector2(0, 32), new Vector2(1200, 40));
-        UIKit.Txt(foot, "Boşluk: Çevir   •   Esc: Menüye dön", 22, new Color(1, 1, 1, 0.45f));
+        if (!portrait && !Application.isMobilePlatform)
+        {
+            var foot = UIKit.Rect("Ipucu", screen).Place(new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(1200, 40));
+            UIKit.Txt(foot, "Boşluk: Çevir   •   Esc: Menüye dön", 22, new Color(1, 1, 1, 0.45f));
+        }
     }
 
     void BuildGameScreen()
     {
-        var screen = UIKit.Rect("OyunEkrani", canvasRt).Fill();
+        var screen = UIKit.Rect("OyunEkrani", safeRoot).Fill();
         gameCg = UIKit.Group(screen);
 
         // --- üst çubuk ---
         backButton = UIKit.Btn(screen, "<  Menü", Gray, () => { PlaySound(clickClip, 0.5f); BackToMenu(); }, 28);
-        ((RectTransform)backButton.transform).Place(new Vector2(0, 1), new Vector2(130, -60), new Vector2(200, 66));
+        if (portrait)
+            ((RectTransform)backButton.transform).Place(new Vector2(0, 1), new Vector2(115, -62), new Vector2(190, 70));
+        else
+            ((RectTransform)backButton.transform).Place(new Vector2(0, 1), new Vector2(130, -60), new Vector2(200, 66));
 
-        var title = UIKit.Rect("CarkAdi", screen).Place(new Vector2(0.5f, 1), new Vector2(WheelCenter.x, -60), new Vector2(900, 80));
+        var title = portrait
+            ? UIKit.Rect("CarkAdi", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1000, 70))
+            : UIKit.Rect("CarkAdi", screen).Place(new Vector2(0.5f, 1), new Vector2(-400, -60), new Vector2(900, 80));
         gameTitle = UIKit.Txt(title, "", 48, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(20, 48);
         UIKit.AddOutline(gameTitle, new Color(0.45f, 0.2f, 0f, 0.8f), 2f);
         UIKit.AddShadow(gameTitle, 5f, 0.5f);
 
-        var remain = UIKit.Rect("Kalan", screen).Place(new Vector2(1, 1), new Vector2(-190, -60), new Vector2(300, 62));
+        var remain = portrait
+            ? UIKit.Rect("Kalan", screen).Place(new Vector2(1, 1), new Vector2(-165, -62), new Vector2(290, 62))
+            : UIKit.Rect("Kalan", screen).Place(new Vector2(1, 1), new Vector2(-190, -60), new Vector2(300, 62));
         UIKit.Img(remain, new Color(0, 0, 0, 0.35f), UIKit.Pill);
         remainingText = UIKit.Txt(remain, "", 28, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold);
 
@@ -785,52 +875,58 @@ public class WheelGame : MonoBehaviour
 
     void BuildWheel(RectTransform screen)
     {
-        Vector2 c = WheelCenter;
+        // Tüm çark parçaları tek bir alanın içinde, merkeze göre yerleşir
+        var area = portrait
+            ? UIKit.Rect("CarkAlani", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -280 - frameDisplay / 2f), Vector2.one * frameDisplay)
+            : UIKit.Rect("CarkAlani", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(-400, -25), Vector2.one * frameDisplay);
+        Vector2 mid = new Vector2(0.5f, 0.5f);
 
-        var glow = UIKit.Rect("CarkIsik", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * (FrameDisplay + 420));
+        var glow = UIKit.Rect("CarkIsik", area).Place(mid, Vector2.zero, Vector2.one * (frameDisplay + 420));
         UIKit.Img(glow, new Color(1f, 0.7f, 0.25f, 0.22f), UIKit.Glow);
 
-        var shadow = UIKit.Rect("CarkGolge", screen).Place(new Vector2(0.5f, 0.5f), c + new Vector2(0, -18), Vector2.one * (FrameDisplay + 10));
+        var shadow = UIKit.Rect("CarkGolge", area).Place(mid, new Vector2(0, -18), Vector2.one * (frameDisplay + 10));
         UIKit.Img(shadow, new Color(0, 0, 0, 0.5f), UIKit.Circle);
 
-        wheelRect = UIKit.Rect("Cark", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * WheelDisplay);
+        wheelRect = UIKit.Rect("Cark", area).Place(mid, Vector2.zero, Vector2.one * wheelDisplay);
         wheelImage = wheelRect.gameObject.AddComponent<RawImage>();
         wheelImage.raycastTarget = false;
         labelRoot = UIKit.Rect("Etiketler", wheelRect).Fill();
 
-        var frame = UIKit.Rect("Cerceve", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * FrameDisplay);
+        var frame = UIKit.Rect("Cerceve", area).Place(mid, Vector2.zero, Vector2.one * frameDisplay);
         var frameRaw = frame.gameObject.AddComponent<RawImage>();
         frameRaw.texture = WheelRenderer.DrawFrame(512, FrameInner);
         frameRaw.raycastTarget = false;
 
         // ampuller
-        float bulbR = FrameDisplay / 2f * (1f + FrameInner) / 2f;
+        float bulbR = frameDisplay / 2f * (1f + FrameInner) / 2f;
+        float bulbSize = frameDisplay * 0.026f;
         const int bulbCount = 24;
         for (int i = 0; i < bulbCount; i++)
         {
             float a = i * Mathf.PI * 2f / bulbCount;
-            Vector2 p = c + new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * bulbR;
-            var b = UIKit.Rect("Ampul" + i, screen).Place(new Vector2(0.5f, 0.5f), p, new Vector2(20, 20));
+            Vector2 p = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * bulbR;
+            var b = UIKit.Rect("Ampul" + i, area).Place(mid, p, Vector2.one * bulbSize);
             bulbs.Add(UIKit.Img(b, BulbOn, UIKit.Orb));
         }
 
-        var empty = UIKit.Rect("BosCark", screen).Place(new Vector2(0.5f, 0.5f), c + new Vector2(0, 170), new Vector2(460, 90));
-        emptyWheelText = UIKit.Txt(empty, "Sağdaki panelden\nseçenek ekleyin", 30, new Color(1, 1, 1, 0.75f),
+        var empty = UIKit.Rect("BosCark", area).Place(mid, new Vector2(0, frameDisplay * 0.22f), new Vector2(460, 90));
+        emptyWheelText = UIKit.Txt(empty, "Aşağıdaki panelden\nseçenek ekleyin", 30, new Color(1, 1, 1, 0.75f),
             TextAnchor.MiddleCenter, FontStyle.Bold);
+        if (!portrait) emptyWheelText.text = "Sağdaki panelden\nseçenek ekleyin";
 
         // gösterge
-        pointerRt = UIKit.Rect("Gosterge", screen);
-        pointerRt.anchorMin = pointerRt.anchorMax = new Vector2(0.5f, 0.5f);
+        pointerRt = UIKit.Rect("Gosterge", area);
+        pointerRt.anchorMin = pointerRt.anchorMax = mid;
         pointerRt.pivot = new Vector2(0.5f, 0.75f); // topun etrafında sallanır
         pointerRt.sizeDelta = new Vector2(76, 96);
-        pointerRt.anchoredPosition = c + new Vector2(0, FrameDisplay / 2f - 2f);
+        pointerRt.anchoredPosition = new Vector2(0, frameDisplay / 2f - 2f);
         var pImg = pointerRt.gameObject.AddComponent<Image>();
         pImg.sprite = UIKit.MakePointer();
         pImg.raycastTarget = false;
         UIKit.AddShadow(pImg, 6f, 0.5f);
 
         // merkez düğmesi
-        var hub = UIKit.Rect("Merkez", screen).Place(new Vector2(0.5f, 0.5f), c, Vector2.one * 150);
+        var hub = UIKit.Rect("Merkez", area).Place(mid, Vector2.zero, Vector2.one * (frameDisplay * 0.195f));
         var hubImg = UIKit.AddShadow(UIKit.Img(hub, UIKit.Gold, UIKit.Orb, true), 6f, 0.5f);
         hubButton = hub.gameObject.AddComponent<Button>();
         hubButton.targetGraphic = hubImg;
@@ -844,12 +940,17 @@ public class WheelGame : MonoBehaviour
 
         // büyük çevir butonu
         spinButton = UIKit.Btn(screen, "ÇEVİR", UIKit.Gold, TrySpin, out _, 44, UIKit.Ink);
-        ((RectTransform)spinButton.transform).Place(new Vector2(0.5f, 0.5f), new Vector2(c.x, -475), new Vector2(420, 92));
+        if (portrait)
+            ((RectTransform)spinButton.transform).Place(new Vector2(0.5f, 1), new Vector2(0, -280 - frameDisplay - 80), new Vector2(500, 104));
+        else
+            ((RectTransform)spinButton.transform).Place(new Vector2(0.5f, 0.5f), new Vector2(-400, -475), new Vector2(420, 92));
     }
 
     void BuildSidePanel(RectTransform screen)
     {
-        var outer = UIKit.Rect("Panel", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(545, -50), new Vector2(720, 880));
+        var outer = portrait
+            ? UIKit.Rect("Panel", screen).Fill(24, 20, 24, 280 + frameDisplay + 160)
+            : UIKit.Rect("Panel", screen).Place(new Vector2(0.5f, 0.5f), new Vector2(545, -50), new Vector2(720, 880));
         var panel = UIKit.Panel(outer, PanelFill, PanelBorder);
 
         var head = UIKit.Rect("PanelBaslik", panel);
@@ -862,7 +963,7 @@ public class WheelGame : MonoBehaviour
         inRt.anchorMin = new Vector2(0, 1); inRt.anchorMax = new Vector2(1, 1);
         inRt.pivot = new Vector2(0.5f, 0.5f); inRt.sizeDelta = new Vector2(-230, 66); inRt.anchoredPosition = new Vector2(-85, -122);
         input = UIKit.MakeInput(inRt, "Yeni soru / seçenek yaz...");
-        input.onEndEdit.AddListener(_ => { if (KeyPressed(Key.Enter)) AddItemFromInput(); });
+        input.onEndEdit.AddListener(_ => { if (Submitted(input)) AddItemFromInput(); });
 
         addButton = UIKit.Btn(panel, "+ Ekle", Green, AddItemFromInput, 30);
         ((RectTransform)addButton.transform).Place(new Vector2(1, 1), new Vector2(-104, -122), new Vector2(150, 66));
@@ -910,13 +1011,14 @@ public class WheelGame : MonoBehaviour
         UIKit.Img(overlay, new Color(0.02f, 0.01f, 0.06f, 0.78f), null, true);
         resultPanel = overlay.gameObject;
 
-        sunburstRt = UIKit.Rect("Huzme", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1700, 1700));
+        sunburstRt = UIKit.Rect("Huzme", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.one * (portrait ? 2400f : 1700f));
         var sb = sunburstRt.gameObject.AddComponent<RawImage>();
         sb.texture = UIKit.MakeSunburst(512, 14);
         sb.color = new Color(1f, 0.8f, 0.3f, 0.16f);
         sb.raycastTarget = false;
 
-        resultCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1240, 700));
+        resultCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero,
+            portrait ? new Vector2(1000, 1200) : new Vector2(1240, 700));
         var inner = UIKit.Panel(resultCard, new Color32(34, 24, 70, 255), UIKit.Gold, 5f);
 
         var chipRt = UIKit.Rect("Kategori", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -62), new Vector2(620, 58));
@@ -924,20 +1026,22 @@ public class WheelGame : MonoBehaviour
         resultChipText = UIKit.Txt(chipRt, "", 26, Color.white, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(12, 26);
         UIKit.AddShadow(resultChipText, 2f, 0.5f);
 
-        var ttl = UIKit.Rect("Baslik", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1120, 70));
+        var ttl = UIKit.Rect("Baslik", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(portrait ? 900 : 1120, 70));
         resultTitle = UIKit.Txt(ttl, "", 50, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold).BestFit(20, 50);
         UIKit.AddShadow(resultTitle, 3f, 0.5f);
 
-        var res = UIKit.Rect("Sonuc", inner).Fill(60, 140, 60, 195);
+        var res = UIKit.Rect("Sonuc", inner).Fill(60, portrait ? 270 : 140, 60, 195);
         resultText = UIKit.Txt(res, "", 44, Color.white, TextAnchor.MiddleCenter).BestFit(18, 50);
         UIKit.AddShadow(resultText, 2f, 0.4f);
 
         var p = UIKit.Btn(inner, "", Green, () => { if (onResultPrimary != null) onResultPrimary(); }, out resultPrimaryText, 32);
-        ((RectTransform)p.transform).Place(new Vector2(0.5f, 0), new Vector2(-170, 72), new Vector2(560, 88));
+        if (portrait) ((RectTransform)p.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 175), new Vector2(860, 100));
+        else ((RectTransform)p.transform).Place(new Vector2(0.5f, 0), new Vector2(-170, 72), new Vector2(560, 88));
         resultPrimaryImg = (Image)p.targetGraphic;
 
         var s = UIKit.Btn(inner, "", Gray, () => { if (onResultSecondary != null) onResultSecondary(); }, out resultSecondaryText, 28);
-        ((RectTransform)s.transform).Place(new Vector2(0.5f, 0), new Vector2(300, 72), new Vector2(340, 88));
+        if (portrait) ((RectTransform)s.transform).Place(new Vector2(0.5f, 0), new Vector2(0, 65), new Vector2(860, 90));
+        else ((RectTransform)s.transform).Place(new Vector2(0.5f, 0), new Vector2(300, 72), new Vector2(340, 88));
         resultSecondaryImg = (Image)s.targetGraphic;
 
         // konfeti kartın önünde
@@ -982,7 +1086,8 @@ public class WheelGame : MonoBehaviour
         UIKit.Img(overlay, new Color(0.02f, 0.01f, 0.06f, 0.7f), null, true);
         dialog = overlay.gameObject;
 
-        dialogCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(820, 400));
+        dialogCard = UIKit.Rect("Kart", overlay).Place(new Vector2(0.5f, 0.5f), Vector2.zero,
+            portrait ? new Vector2(960, 440) : new Vector2(820, 400));
         var inner = UIKit.Panel(dialogCard, new Color32(34, 24, 70, 255), UIKit.Gold, 4f);
 
         var t = UIKit.Rect("Baslik", inner).Place(new Vector2(0.5f, 1), new Vector2(0, -58), new Vector2(740, 60));
@@ -994,7 +1099,7 @@ public class WheelGame : MonoBehaviour
         var inRt = UIKit.Rect("Giris", inner).Place(new Vector2(0.5f, 0.5f), new Vector2(0, 20), new Vector2(680, 72));
         dialogInput = UIKit.MakeInput(inRt, "Çark adı...", 30);
         dialogInput.characterLimit = 40;
-        dialogInput.onEndEdit.AddListener(_ => { if (KeyPressed(Key.Enter)) DialogYes(); });
+        dialogInput.onEndEdit.AddListener(_ => { if (Submitted(dialogInput)) DialogYes(); });
 
         var yes = UIKit.Btn(inner, "Tamam", Green, DialogYes, out dialogYesText, 30);
         ((RectTransform)yes.transform).Place(new Vector2(0.5f, 0), new Vector2(-140, 66), new Vector2(260, 80));
@@ -1059,6 +1164,14 @@ public class WheelGame : MonoBehaviour
     }
 
     enum Key { Enter, Space, Escape }
+
+    /// Yazı kutusu onaylandı mı? PC'de Enter, mobilde klavyedeki "Bitti/Tamam" tuşu.
+    static bool Submitted(InputField f)
+    {
+        if (KeyPressed(Key.Enter)) return true;
+        var k = f.touchScreenKeyboard;
+        return TouchScreenKeyboard.isSupported && k != null && k.status == TouchScreenKeyboard.Status.Done;
+    }
 
     /// Eski Input Manager ve yeni Input System ile uyumlu tuş kontrolü.
     static bool KeyPressed(Key k)

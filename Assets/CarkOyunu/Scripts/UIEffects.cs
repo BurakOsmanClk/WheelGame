@@ -164,3 +164,40 @@ public class FloatingParticles : MonoBehaviour
         }
     }
 }
+
+/// Telefon çentiği, kamera deliği ve alt çubuk (home indicator) altında içerik kalmasın diye
+/// bu objeyi Screen.safeArea'ya sığdırır.
+public class SafeArea : MonoBehaviour
+{
+    RectTransform rt;
+    Rect lastArea;
+    Vector2Int lastSize;
+
+    void Awake()
+    {
+        rt = (RectTransform)transform;
+        Apply();
+    }
+
+    void Update()
+    {
+        if (Screen.safeArea != lastArea || Screen.width != lastSize.x || Screen.height != lastSize.y)
+            Apply();
+    }
+
+    void Apply()
+    {
+        lastArea = Screen.safeArea;
+        lastSize = new Vector2Int(Screen.width, Screen.height);
+        if (Screen.width <= 0 || Screen.height <= 0) return;
+
+        Vector2 min = lastArea.position;
+        Vector2 max = lastArea.position + lastArea.size;
+        min.x /= Screen.width; min.y /= Screen.height;
+        max.x /= Screen.width; max.y /= Screen.height;
+        rt.anchorMin = min;
+        rt.anchorMax = max;
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+    }
+}
