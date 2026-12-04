@@ -1,5 +1,5 @@
 // =============================================================
-//  ŞANS ÇARKI - Unity
+//  ZİHİN ÇARKI - Unity
 //  Play'e basıldığında tüm arayüz kod ile otomatik oluşturulur,
 //  sahneye hiçbir şey eklemek gerekmez.
 //
@@ -797,7 +797,7 @@ public class WheelGame : MonoBehaviour
         UIKit.Img(titleGlow, new Color(1f, 0.75f, 0.2f, 0.18f), UIKit.Glow);
 
         var title = UIKit.Rect("Baslik", screen).Place(new Vector2(0.5f, 1), new Vector2(0, -112), new Vector2(1200, 120));
-        var tt = UIKit.Txt(title, "ŞANS ÇARKI", 96, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
+        var tt = UIKit.Txt(title, "ZİHİN ÇARKI", 96, UIKit.Gold, TextAnchor.MiddleCenter, FontStyle.Bold);
         UIKit.AddOutline(tt, new Color(0.45f, 0.2f, 0f, 0.9f), 3f);
         UIKit.AddShadow(tt, 8f, 0.6f);
 

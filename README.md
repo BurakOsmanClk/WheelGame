@@ -1,4 +1,4 @@
-# Şans Çarkı – Unity (6000.6.0f1)
+# Zihin Çarkı – Unity (6000.6.0f1)
 
 Tartışma ve zihin fırtınası için oyun tarzında bir çark. Play'e basınca bütün arayüz kod ile kurulur, sahneye hiçbir şey eklemek gerekmez.
 
@@ -26,8 +26,8 @@ Oyun telefonda **dikey**, tablette ve PC'de **yatay** düzene kendiliğinden ge�
 1. Unity Hub > Installs > 6000.6.0f1 > **Add modules**:
    - Android için **Android Build Support** (OpenJDK ve Android SDK & NDK Tools dahil)
    - iOS için **iOS Build Support** (iOS derlemesi için Mac ve Xcode gerekir)
-2. Projeyi açın, üst menüden **Şans Çarkı > Mobil Ayarlarını Uygula (Android + iOS)**'a tıklayın.
-   Bu menü ana sahneyi (`Assets/Scenes/Main.unity`) oluşturur, uygulama adı, paket kimliği (`com.burakosmanclk.sanscarki`), ekran yönü, Android IL2CPP/ARM64 ve uygulama ikonunu ayarlar.
+2. Projeyi açın, üst menüden **Zihin Çarkı > Mobil Ayarlarını Uygula (Android + iOS)**'a tıklayın.
+   Bu menü ana sahneyi (`Assets/Scenes/Main.unity`) oluşturur, uygulama adı, paket kimliği (`com.burakosmanclk.zihincarki`), ekran yönü, Android IL2CPP/ARM64 ve uygulama ikonunu ayarlar.
 3. **File > Build Profiles** (veya Build Settings) > **Android** ya da **iOS** > **Switch Platform**.
 4. Android: telefonu USB ile bağlayıp (Geliştirici seçenekleri > USB hata ayıklama açık) **Build And Run**, veya **Build** ile `.apk` alın.
    iOS: **Build** ile Xcode projesi oluşur. Mac'te Xcode'da açıp Signing & Capabilities'ten Apple hesabınızı seçerek iPhone'a yükleyin.
@@ -44,6 +44,6 @@ Unity Editor'da telefon görünümünü denemek için Game penceresinde çözün
 | `UIKit.cs` | Arayüz yardımcıları ve prosedürel görseller |
 | `UIEffects.cs` | Hover efekti, konfeti, arka plan parçacıkları, güvenli alan |
 | `WheelItem.cs` | Seçenek veri sınıfı |
-| `Editor/MobileSetup.cs` | "Şans Çarkı" menüsü: mobil derleme ayarları, ikon, sahne |
+| `Editor/MobileSetup.cs` | "Zihin Çarkı" menüsü: mobil derleme ayarları, ikon, sahne |
 
 Inspector ayarları için boş bir GameObject'e `WheelGame` ekleyebilirsiniz (dönüş süresi, tur sayısı, ses, çarkta metin/numara sınırı).

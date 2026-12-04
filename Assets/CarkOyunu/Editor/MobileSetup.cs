@@ -1,4 +1,4 @@
-// Unity menüsü: "Şans Çarkı > Mobil Ayarlarını Uygula"
+// Unity menüsü: "Zihin Çarkı > Mobil Ayarlarını Uygula"
 // Android ve iOS derlemesi için gereken ayarları tek tıkla yapar:
 //  - uygulama adı, paket kimliği, sürüm
 //  - dönebilen ekran (dikey + yatay)
@@ -15,10 +15,10 @@ public static class MobileSetup
 {
     const string ScenePath = "Assets/Scenes/Main.unity";
     const string IconPath = "Assets/CarkOyunu/Icon/AppIcon.png";
-    const string BundleId = "com.burakosmanclk.sanscarki";
-    const string ProductName = "Şans Çarkı";
+    const string BundleId = "com.burakosmanclk.zihincarki";
+    const string ProductName = "Zihin Çarkı";
 
-    [MenuItem("Şans Çarkı/Mobil Ayarlarını Uygula (Android + iOS)")]
+    [MenuItem("Zihin Çarkı/Mobil Ayarlarını Uygula (Android + iOS)")]
     public static void Apply()
     {
         if (!EnsureScene()) return;
